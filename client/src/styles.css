@@ -608,6 +608,62 @@ button:disabled {
   width: 100%;
 }
 
+.password-input-wrap {
+  position: relative;
+}
+
+.password-input-wrap input {
+  padding-left: 44px;
+  padding-right: 64px;
+}
+
+.password-lock-icon {
+  color: #64748b;
+  height: 18px;
+  left: 14px;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+}
+
+.password-visibility-button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  color: #64748b;
+  display: flex;
+  height: 34px;
+  justify-content: center;
+  padding: 4px;
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+  transform: translateY(-50%);
+  width: 34px;
+}
+
+.password-visibility-button svg {
+  height: 20px;
+  width: 20px;
+}
+
+.password-visibility-button:hover {
+  background: #eff6ff;
+  color: #2563eb;
+  transform: translateY(-50%);
+}
+
+.password-visibility-button:focus-visible {
+  background: #eff6ff;
+  color: #2563eb;
+  outline: 2px solid rgba(37, 99, 235, 0.45);
+  outline-offset: 1px;
+}
+
 .login-form input:focus,
 .table-heading input:focus,
 .candidate-form input:focus,

@@ -441,6 +441,7 @@ function App() {
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
   const [loginStatus, setLoginStatus] = useState({ type: 'info', message: '' });
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isLoginPasswordVisible, setIsLoginPasswordVisible] = useState(false);
   const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset') || '');
   const [authView, setAuthView] = useState(() => resetToken ? 'reset' : 'login');
   const [registerForm, setRegisterForm] = useState({ name: '', email: '', password: '' });
@@ -1212,7 +1213,26 @@ function App() {
                   <label htmlFor="login-password">Password</label>
                   <button type="button" className="text-button" onClick={() => showAuthView('forgot')}>Forgot password?</button>
                 </div>
-                <input id="login-password" type="password" name="password" value={loginForm.password} onChange={handleLoginChange} placeholder="Enter your password" autoComplete="current-password" required />
+                <div className="password-input-wrap">
+                  <svg className="password-lock-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="4.5" y="10" width="15" height="11" rx="2" />
+                    <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+                  </svg>
+                  <input id="login-password" type={isLoginPasswordVisible ? 'text' : 'password'} name="password" value={loginForm.password} onChange={handleLoginChange} placeholder="Enter your password" autoComplete="current-password" required />
+                  <button
+                    type="button"
+                    className="password-visibility-button"
+                    aria-label={isLoginPasswordVisible ? 'Hide password' : 'Show password'}
+                    aria-pressed={isLoginPasswordVisible}
+                    onClick={() => setIsLoginPasswordVisible((visible) => !visible)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+                      <circle cx="12" cy="12" r="2.5" />
+                      {isLoginPasswordVisible && <path d="m3 3 18 18" />}
+                    </svg>
+                  </button>
+                </div>
                 <button type="submit" disabled={isLoggingIn}>
                   {isLoggingIn ? 'Signing in...' : 'Enter dashboard'}
                   <span aria-hidden="true">-&gt;</span>
