@@ -1,7 +1,417 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 
 const API_URL = 'http://localhost:5000/api';
+
+const candidateStatusGroups = [
+  { label: 'New candidates', statuses: ['new'], color: 'new', hex: '#4389f5' },
+  { label: 'Scheduled interviews', statuses: ['interview scheduled', 'scheduled interview', 'scheduled'], color: 'scheduled', hex: '#20b981' },
+  { label: 'In progress', statuses: ['contacted', 'call in progress', 'available date requested', 'available date received', 'in progress'], color: 'progress', hex: '#f59e0b' },
+  { label: 'Rejected / not matching', statuses: ['rejected', 'not matching requirement', 'not matching requirements', 'not a fit'], color: 'rejected', hex: '#ef6767' },
+  { label: 'Call not picked up', statuses: ['call not answered', 'no response', 'not picked up', 'call not picked'], color: 'unanswered', hex: '#8b5cf6' }
+];
+
+const experienceRanges = [
+  { key: 'under-2', label: 'Under 2 years', min: 0, max: 2, color: '#4389f5' },
+  { key: '2-to-5', label: '2 to <5 years', min: 2, max: 5, color: '#20b981' },
+  { key: '5-to-10', label: '5 to <10 years', min: 5, max: 10, color: '#f59e0b' },
+  { key: '10-plus', label: '10+ years', min: 10, max: Infinity, color: '#8b5cf6' },
+  { key: 'unspecified', label: 'Not specified', min: null, max: null, color: '#94a3b8' }
+];
+
+const getExperienceRangeKey = (value) => {
+  if (value === null || value === undefined || value === '') return 'unspecified';
+  const years = Number(value);
+  if (!Number.isFinite(years) || years < 0) return 'unspecified';
+  return experienceRanges.find((range) => (
+    range.min !== null && years >= range.min && years < range.max
+  ))?.key || 'unspecified';
+};
+
+const getCandidateMonthKey = (dateValue) => {
+  if (!dateValue) return '';
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const formatDateForInput = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getQuickInterviewDates = () => {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+
+  const nextWeek = new Date(today);
+  nextWeek.setDate(today.getDate() + 7);
+
+  return [
+    { label: 'Today', date: formatDateForInput(today) },
+    { label: 'Tomorrow', date: formatDateForInput(tomorrow) },
+    { label: 'Next week', date: formatDateForInput(nextWeek) }
+  ];
+};
+
+const formatDisplayDate = (dateValue) => {
+  if (!dateValue) return 'Select a date';
+  const date = new Date(`${dateValue}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return 'Select a date';
+  return date.toLocaleDateString(undefined, {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric'
+  });
+};
+
+function InterviewDatePicker({ value, onChange, minDate }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [popoverPosition, setPopoverPosition] = useState(null);
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const initialDate = value ? new Date(`${value}T12:00:00`) : new Date();
+    return new Date(initialDate.getFullYear(), initialDate.getMonth(), 1);
+  });
+
+  useEffect(() => {
+    if (value) {
+      const selectedDate = new Date(`${value}T12:00:00`);
+      if (!Number.isNaN(selectedDate.getTime())) {
+        setVisibleMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
+      }
+    }
+  }, [value]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const updatePopoverPosition = () => {
+      const trigger = triggerRef.current;
+      const popover = popoverRef.current;
+      if (!trigger || !popover) return;
+
+      const triggerRect = trigger.getBoundingClientRect();
+      const popoverRect = popover.getBoundingClientRect();
+      const margin = 8;
+      const belowSpace = window.innerHeight - triggerRect.bottom;
+      const openAbove = belowSpace < popoverRect.height + margin
+        && triggerRect.top > belowSpace;
+      const top = openAbove
+        ? Math.max(margin, triggerRect.top - popoverRect.height - margin)
+        : Math.min(triggerRect.bottom + margin, window.innerHeight - popoverRect.height - margin);
+      const left = Math.max(
+        margin,
+        Math.min(triggerRect.left, window.innerWidth - popoverRect.width - margin)
+      );
+
+      setPopoverPosition({ top, left });
+    };
+
+    updatePopoverPosition();
+    window.addEventListener('resize', updatePopoverPosition);
+    window.addEventListener('scroll', updatePopoverPosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePopoverPosition);
+      window.removeEventListener('scroll', updatePopoverPosition, true);
+    };
+  }, [isOpen, visibleMonth]);
+
+  const firstDay = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1);
+  const gridStart = new Date(firstDay);
+  gridStart.setDate(firstDay.getDate() - firstDay.getDay());
+
+  const calendarDays = Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(gridStart);
+    date.setDate(gridStart.getDate() + index);
+    return date;
+  });
+
+  const minimumDate = minDate ? new Date(`${minDate}T12:00:00`) : null;
+  const minimumYear = minimumDate ? minimumDate.getFullYear() : new Date().getFullYear();
+  const monthNames = Array.from({ length: 12 }, (_, month) => (
+    new Date(2000, month, 1).toLocaleDateString(undefined, { month: 'long' })
+  ));
+  const years = Array.from({ length: 11 }, (_, yearOffset) => minimumYear + yearOffset);
+
+  const moveMonth = (amount) => {
+    setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1));
+  };
+
+  const previousMonthDisabled = minimumDate
+    && (
+      visibleMonth.getFullYear() < minimumDate.getFullYear()
+      || (
+        visibleMonth.getFullYear() === minimumDate.getFullYear()
+        && visibleMonth.getMonth() <= minimumDate.getMonth()
+      )
+    );
+
+  return (
+    <div className="custom-date-picker">
+      <button
+        type="button"
+        id="interview-date"
+        ref={triggerRef}
+        className={`date-picker-trigger ${isOpen ? 'open' : ''}`}
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((current) => !current)}
+      >
+        <span className="date-picker-icon" aria-hidden="true">▦</span>
+        <span>{formatDisplayDate(value)}</span>
+        <span className="date-picker-chevron" aria-hidden="true">⌄</span>
+      </button>
+
+      {isOpen && (
+        <div
+          ref={popoverRef}
+          className="date-picker-popover"
+          role="dialog"
+          aria-label="Pick a date"
+          style={{
+            top: `${popoverPosition?.top || 0}px`,
+            left: `${popoverPosition?.left || 0}px`,
+            visibility: popoverPosition ? 'visible' : 'hidden'
+          }}
+        >
+          <div className="date-picker-month">
+            <button
+              type="button"
+              className="date-picker-arrow"
+              aria-label="Previous month"
+              disabled={previousMonthDisabled}
+              onClick={() => moveMonth(-1)}
+            >
+              ‹
+            </button>
+            <div className="date-picker-selectors">
+              <select
+                aria-label="Select month"
+                value={visibleMonth.getMonth()}
+                onChange={(event) => setVisibleMonth((current) => new Date(
+                  current.getFullYear(),
+                  Number(event.target.value),
+                  1
+                ))}
+              >
+                {monthNames.map((month, index) => (
+                  <option key={month} value={index}>{month}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Select year"
+                value={visibleMonth.getFullYear()}
+                onChange={(event) => setVisibleMonth((current) => new Date(
+                  Number(event.target.value),
+                  current.getMonth(),
+                  1
+                ))}
+              >
+                {years.map((year) => <option key={year} value={year}>{year}</option>)}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="date-picker-arrow"
+              aria-label="Next month"
+              onClick={() => moveMonth(1)}
+            >
+              ›
+            </button>
+          </div>
+          <div className="date-picker-weekdays" aria-hidden="true">
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((weekday) => (
+              <span key={weekday}>{weekday}</span>
+            ))}
+          </div>
+          <div className="date-picker-grid">
+            {calendarDays.map((date) => {
+              const dateValue = formatDateForInput(date);
+              const isOutsideMonth = date.getMonth() !== visibleMonth.getMonth();
+              const isBeforeMinimum = minimumDate && date < minimumDate;
+              const isSelected = dateValue === value;
+
+              return (
+                <button
+                  type="button"
+                  key={dateValue}
+                  className={[
+                    'date-picker-day',
+                    isOutsideMonth ? 'outside-month' : '',
+                    isSelected ? 'selected' : ''
+                  ].filter(Boolean).join(' ')}
+                  disabled={isBeforeMinimum}
+                  onClick={() => {
+                    onChange(dateValue);
+                    setIsOpen(false);
+                  }}
+                  aria-label={date.toLocaleDateString()}
+                  aria-current={isSelected ? 'date' : undefined}
+                >
+                  {date.getDate()}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TimeWheel({ label, options, selectedIndex, onSelect, onStep }) {
+  const offsets = options.length === 2 ? [null, null, 0, 1, null] : [-2, -1, 0, 1, 2];
+  const wheelOptions = offsets.map((offset) => {
+    if (offset === null) return null;
+    const index = (selectedIndex + offset + options.length) % options.length;
+    return { value: options[index], index, offset };
+  });
+
+  return (
+    <div
+      className="time-wheel"
+      role="listbox"
+      aria-label={label}
+      tabIndex="0"
+      onWheel={(event) => {
+        event.preventDefault();
+        onStep(event.deltaY > 0 ? 1 : -1);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          onStep(event.key === 'ArrowDown' ? 1 : -1);
+        }
+      }}
+    >
+      {wheelOptions.map((option, position) => (
+        option ? (
+          <button
+            type="button"
+            role="option"
+            aria-selected={option.offset === 0}
+            className={`time-wheel-option ${option.offset === 0 ? 'selected' : ''} ${Math.abs(option.offset) === 2 ? 'faded' : ''}`}
+            key={`${label}-${option.index}-${option.offset}`}
+            onClick={() => onSelect(option.index)}
+          >
+            {option.value}
+          </button>
+        ) : <span className="time-wheel-option time-wheel-spacer" aria-hidden="true" key={`${label}-spacer-${position}`} />
+      ))}
+    </div>
+  );
+}
+
+function InterviewTimePicker({ value, onChange }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [hourIndex, setHourIndex] = useState(8);
+  const [minuteIndex, setMinuteIndex] = useState(0);
+  const [periodIndex, setPeriodIndex] = useState(0);
+  const hours = Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, '0'));
+  const minutes = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'));
+  const periods = ['AM', 'PM'];
+
+  const openPicker = () => {
+    if (value) {
+      const [hourValue, minuteValue] = value.split(':').map(Number);
+      const selectedHour = hourValue % 12 || 12;
+      setHourIndex(selectedHour - 1);
+      setMinuteIndex(minuteValue);
+      setPeriodIndex(hourValue >= 12 ? 1 : 0);
+    } else {
+      const currentTime = new Date();
+      const nextQuarter = Math.ceil(currentTime.getMinutes() / 15) * 15;
+      const rounded = new Date(currentTime);
+      rounded.setMinutes(nextQuarter, 0, 0);
+      setHourIndex((rounded.getHours() % 12 || 12) - 1);
+      setMinuteIndex(rounded.getMinutes());
+      setPeriodIndex(rounded.getHours() >= 12 ? 1 : 0);
+    }
+    setIsOpen(true);
+  };
+
+  const adjustIndex = (current, amount, length) => (current + amount + length) % length;
+
+  const saveTime = () => {
+    const twelveHour = hourIndex + 1;
+    const hour24 = (twelveHour % 12) + periodIndex * 12;
+    onChange(`${String(hour24).padStart(2, '0')}:${String(minuteIndex).padStart(2, '0')}`);
+    setIsOpen(false);
+  };
+
+  let displayTime = 'Select a time';
+  if (value) {
+    const [hour24, minute] = value.split(':').map(Number);
+    displayTime = `${String(hour24 % 12 || 12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${hour24 >= 12 ? 'PM' : 'AM'}`;
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="time-picker-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        onClick={openPicker}
+      >
+        <span className="time-picker-icon" aria-hidden="true">◷</span>
+        <span>{displayTime}</span>
+      </button>
+      {isOpen && (
+        <div className="time-picker-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setIsOpen(false);
+        }}>
+          <section className="time-picker-dialog" role="dialog" aria-modal="true" aria-label="Select interview time">
+            <h3>Select time</h3>
+            <div className="time-wheel-area">
+              <div className="time-wheel-selection" aria-hidden="true">
+              </div>
+              <TimeWheel
+                label="Hour"
+                options={hours}
+                selectedIndex={hourIndex}
+                onSelect={setHourIndex}
+                onStep={(amount) => setHourIndex((current) => adjustIndex(current, amount, hours.length))}
+              />
+              <span className="time-wheel-colon" aria-hidden="true">:</span>
+              <TimeWheel
+                label="Minute"
+                options={minutes}
+                selectedIndex={minuteIndex}
+                onSelect={setMinuteIndex}
+                onStep={(amount) => setMinuteIndex((current) => adjustIndex(current, amount, minutes.length))}
+              />
+              <TimeWheel
+                label="AM or PM"
+                options={periods}
+                selectedIndex={periodIndex}
+                onSelect={setPeriodIndex}
+                onStep={(amount) => setPeriodIndex((current) => adjustIndex(current, amount, periods.length))}
+              />
+            </div>
+            <div className="time-picker-actions">
+              <button type="button" className="time-picker-cancel" onClick={() => setIsOpen(false)}>Cancel</button>
+              <button type="button" className="time-picker-save" onClick={saveTime}>Save</button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+const isCandidateInStatusGroup = (candidate, color) => {
+  const normalizedStatus = (candidate.Status || '').trim().toLowerCase();
+  const group = candidateStatusGroups.find((item) => item.color === color);
+  if (group) return group.statuses.includes(normalizedStatus);
+  return !candidateStatusGroups.some((item) => item.statuses.includes(normalizedStatus));
+};
 
 function App() {
   const [user, setUser] = useState(() => {
@@ -43,12 +453,30 @@ function App() {
   const [deletingCandidateId, setDeletingCandidateId] = useState(null);
   const [editingCandidateId, setEditingCandidateId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [resumeSearchTerm, setResumeSearchTerm] = useState('');
+  const [activeTab, setActiveTab] = useState('overview');
+  const [selectedStatus, setSelectedStatus] = useState(null);
+  const [selectedMonth, setSelectedMonth] = useState(null);
+  const [selectedExperience, setSelectedExperience] = useState(null);
   const [voiceText, setVoiceText] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [voiceCandidate, setVoiceCandidate] = useState(null);
   const [voiceMessages, setVoiceMessages] = useState([]);
   const [voiceQuestionIndex, setVoiceQuestionIndex] = useState(-1);
   const [isInterviewActive, setIsInterviewActive] = useState(false);
+  const [interviewers, setInterviewers] = useState([]);
+  const [interviewList, setInterviewList] = useState([]);
+  const [isLoadingInterviews, setIsLoadingInterviews] = useState(false);
+  const [isSchedulingInterview, setIsSchedulingInterview] = useState(false);
+  const speechRecognitionRef = useRef(null);
+  const [scheduleForm, setScheduleForm] = useState({
+    candidateId: '',
+    interviewerId: '',
+    date: '',
+    time: '',
+    durationMinutes: 30,
+    meetingLink: ''
+  });
 
   const emptyForm = {
     firstName: '',
@@ -68,6 +496,8 @@ function App() {
 
   const resetDashboardState = () => {
     window.speechSynthesis.cancel();
+    speechRecognitionRef.current?.abort();
+    speechRecognitionRef.current = null;
     setForm(emptyForm);
     setEditingCandidateId(null);
     setStatus({ type: 'info', message: '' });
@@ -78,6 +508,12 @@ function App() {
     setIsInterviewActive(false);
     setIsListening(false);
     setSearchTerm('');
+    setResumeSearchTerm('');
+    setActiveTab('overview');
+    setSelectedStatus(null);
+    setSelectedMonth(null);
+    setSelectedExperience(null);
+    setScheduleForm({ candidateId: '', interviewerId: '', date: '', time: '', durationMinutes: 30, meetingLink: '' });
   };
 
   const loadCandidates = async () => {
@@ -92,9 +528,61 @@ function App() {
     }
   };
 
+  const loadInterviewData = async () => {
+    setIsLoadingInterviews(true);
+    try {
+      const [interviewersResponse, interviewsResponse] = await Promise.all([
+        axios.get(`${API_URL}/interviewers`),
+        axios.get(`${API_URL}/interviews`)
+      ]);
+      setInterviewers(interviewersResponse.data);
+      setInterviewList(interviewsResponse.data);
+    } catch (error) {
+      console.error('Error loading interview data:', error);
+    } finally {
+      setIsLoadingInterviews(false);
+    }
+  };
+
+  const switchTab = (tabId, options = {}) => {
+    const preserveCandidateFilters = options.preserveCandidateFilters || false;
+    const preserveForm = options.preserveForm || false;
+    const preserveVoiceCandidate = tabId === 'voice-assistant' && activeTab === 'candidates';
+
+    window.speechSynthesis.cancel();
+    speechRecognitionRef.current?.abort();
+    speechRecognitionRef.current = null;
+    setIsInterviewActive(false);
+    setIsListening(false);
+    setVoiceMessages([]);
+    setVoiceText('');
+    setVoiceQuestionIndex(-1);
+    if (!preserveVoiceCandidate) setVoiceCandidate(null);
+
+    if (!preserveForm) {
+      setForm(emptyForm);
+      setEditingCandidateId(null);
+    }
+    setStatus({ type: 'info', message: '' });
+    setScheduleForm({ candidateId: '', interviewerId: '', date: '', time: '', durationMinutes: 30, meetingLink: '' });
+    setSearchTerm('');
+    setResumeSearchTerm('');
+
+    if (!preserveCandidateFilters) {
+      setSelectedStatus(null);
+      setSelectedMonth(null);
+      setSelectedExperience(null);
+    }
+
+    setActiveTab(tabId);
+    if (tabId === 'candidates' || tabId === 'resumes') loadCandidates();
+    if (tabId === 'interviews') loadInterviewData();
+  };
+
   useEffect(() => {
     if (user) {
       loadCandidates();
+      loadInterviewData();
     }
   }, [user]);
 
@@ -300,6 +788,38 @@ function App() {
     }
   };
 
+  const handleScheduleChange = (event) => {
+    setScheduleForm((current) => ({
+      ...current,
+      [event.target.name]: event.target.value
+    }));
+  };
+
+  const handleScheduleInterview = async (event) => {
+    event.preventDefault();
+    setStatus({ type: 'info', message: '' });
+
+    if (!scheduleForm.candidateId || !scheduleForm.interviewerId || !scheduleForm.date || !scheduleForm.time) {
+      setStatus({ type: 'error', message: 'Select a candidate and interviewer, then enter the date and time.' });
+      return;
+    }
+
+    try {
+      setIsSchedulingInterview(true);
+      const response = await axios.post(`${API_URL}/interviews/schedule`, scheduleForm);
+      setStatus({ type: response.data.mailSent ? 'success' : 'warning', message: response.data.message });
+      setScheduleForm({ candidateId: '', interviewerId: '', date: '', time: '', durationMinutes: 30, meetingLink: '' });
+      await Promise.all([loadCandidates(), loadInterviewData()]);
+    } catch (error) {
+      setStatus({
+        type: 'error',
+        message: error.response?.data?.message || error.response?.data?.error || 'Interview could not be scheduled.'
+      });
+    } finally {
+      setIsSchedulingInterview(false);
+    }
+  };
+
   const startEditing = (candidate) => {
     setEditingCandidateId(candidate.Id);
     setForm({
@@ -315,6 +835,7 @@ function App() {
       higherQualification: candidate.HigherQualification || '',
       resumeFileName: candidate.ResumeFileName || ''
     });
+    switchTab('add-candidate', { preserveForm: true });
     setStatus({ type: 'info', message: `Editing ${candidate.FirstName} ${candidate.LastName}.` });
   };
 
@@ -381,8 +902,112 @@ function App() {
       candidate.Status
     ].join(' ').toLowerCase();
 
-    return searchableText.includes(searchTerm.toLowerCase().trim());
+    const matchesSearch = searchableText.includes(searchTerm.toLowerCase().trim());
+    const matchesStatus = !selectedStatus || isCandidateInStatusGroup(candidate, selectedStatus);
+    const matchesMonth = !selectedMonth || getCandidateMonthKey(candidate.CreatedAt) === selectedMonth;
+    const matchesExperience = !selectedExperience || getExperienceRangeKey(candidate.YearsOfExperience) === selectedExperience;
+    return matchesSearch && matchesStatus && matchesMonth && matchesExperience;
   });
+  const filteredResumeCandidates = candidates.filter((candidate) => {
+    const searchableText = [
+      candidate.FirstName,
+      candidate.LastName,
+      candidate.Phone,
+      candidate.Email,
+      candidate.Designation,
+      candidate.Address,
+      candidate.ResumeFileName
+    ].join(' ').toLowerCase();
+    return searchableText.includes(resumeSearchTerm.toLowerCase().trim());
+  });
+
+  const candidateStatusCounts = candidateStatusGroups.map((group) => {
+    const matchingCandidates = candidates.filter((candidate) => (
+      group.statuses.includes((candidate.Status || '').trim().toLowerCase())
+    ));
+    return {
+      ...group,
+      count: matchingCandidates.length
+    };
+  });
+  const otherStatusCount = candidates.filter((candidate) => (
+    !candidateStatusGroups.some((group) => group.statuses.includes((candidate.Status || '').trim().toLowerCase()))
+  )).length;
+  if (otherStatusCount > 0) {
+    candidateStatusCounts.push({
+      label: 'Other statuses',
+      count: otherStatusCount,
+      color: 'other',
+      hex: '#94a3b8'
+    });
+  }
+  const statusTotal = candidateStatusCounts.reduce((total, group) => total + group.count, 0);
+  const donutCircumference = 2 * Math.PI * 44;
+  let donutOffset = 0;
+  const donutSegments = candidateStatusCounts.map((group) => {
+    const segmentLength = statusTotal ? (group.count / statusTotal) * donutCircumference : 0;
+    const segment = {
+      ...group,
+      dashArray: `${segmentLength} ${donutCircumference - segmentLength}`,
+      dashOffset: -donutOffset
+    };
+    donutOffset += segmentLength;
+    return segment;
+  });
+  const currentDate = new Date();
+  const monthlyCandidateCounts = Array.from({ length: 6 }, (_, index) => {
+    const monthDate = new Date(currentDate.getFullYear(), currentDate.getMonth() - 5 + index, 1);
+    const monthKey = getCandidateMonthKey(monthDate);
+    const count = candidates.filter((candidate) => {
+      return getCandidateMonthKey(candidate.CreatedAt) === monthKey;
+    }).length;
+    return {
+      key: monthKey,
+      label: monthDate.toLocaleString('en', { month: 'short' }),
+      count
+    };
+  });
+  const maxMonthlyCount = Math.max(1, ...monthlyCandidateCounts.map((month) => month.count));
+  const monthlyLinePoints = monthlyCandidateCounts.map((month, index) => {
+    const x = 40 + (index * 560) / (monthlyCandidateCounts.length - 1);
+    const y = 150 - (month.count / maxMonthlyCount) * 112;
+    return { ...month, x, y };
+  });
+  const maxStatusCount = Math.max(1, ...candidateStatusCounts.map((group) => group.count));
+  const candidateExperienceCounts = experienceRanges.map((range) => ({
+    ...range,
+    count: candidates.filter((candidate) => (
+      getExperienceRangeKey(candidate.YearsOfExperience) === range.key
+    )).length
+  }));
+  const maxExperienceCount = Math.max(1, ...candidateExperienceCounts.map((range) => range.count));
+  const totalCandidates = candidates.length;
+  const scheduledInterviews = candidateStatusCounts.find((group) => group.color === 'scheduled')?.count || 0;
+  const activeStatusGroup = selectedStatus === 'other'
+    ? 'Other statuses'
+    : candidateStatusGroups.find((group) => group.color === selectedStatus)?.label;
+  const activeExperienceGroup = experienceRanges.find((range) => range.key === selectedExperience)?.label;
+  const handleStatusChartClick = (color) => {
+    setSelectedStatus(color);
+    setSelectedMonth(null);
+    setSelectedExperience(null);
+    switchTab('candidates', { preserveCandidateFilters: true });
+  };
+  const showScheduledInterviews = () => {
+    switchTab('interviews');
+  };
+  const handleMonthChartClick = (monthKey) => {
+    setSelectedStatus(null);
+    setSelectedMonth(monthKey);
+    setSelectedExperience(null);
+    switchTab('candidates', { preserveCandidateFilters: true });
+  };
+  const handleExperienceChartClick = (rangeKey) => {
+    setSelectedStatus(null);
+    setSelectedMonth(null);
+    setSelectedExperience(rangeKey);
+    switchTab('candidates', { preserveCandidateFilters: true });
+  };
 
   const speak = (text, onEnd) => {
     const utterance = new SpeechSynthesisUtterance(text);
@@ -401,6 +1026,7 @@ function App() {
     }
 
     const recognition = new SpeechRecognition();
+    speechRecognitionRef.current = recognition;
     recognition.lang = 'en-US';
     recognition.interimResults = false;
     recognition.continuous = false;
@@ -410,7 +1036,12 @@ function App() {
       setIsListening(true);
       setVoiceText('Listening for the candidate...');
     };
-    recognition.onend = () => setIsListening(false);
+    recognition.onend = () => {
+      if (speechRecognitionRef.current === recognition) {
+        speechRecognitionRef.current = null;
+      }
+      setIsListening(false);
+    };
 
     recognition.onerror = async (event) => {
       if (event.error === 'no-speech') {
@@ -505,6 +1136,8 @@ function App() {
 
   const stopVoiceInterview = () => {
     window.speechSynthesis.cancel();
+    speechRecognitionRef.current?.abort();
+    speechRecognitionRef.current = null;
     setIsInterviewActive(false);
     setIsListening(false);
   };
@@ -650,7 +1283,7 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${activeTab === 'overview' ? 'overview-shell' : ''}`}>
       <header className="topbar">
         <div>
           <p className="eyebrow">HR system</p>
@@ -665,7 +1298,226 @@ function App() {
         </div>
       </header>
 
-      <main className="grid-layout">
+      <div className="dashboard-layout">
+      <nav className="dashboard-tabs" role="tablist" aria-label="HR dashboard sections">
+        {[
+          { id: 'overview', label: 'Overview' },
+          { id: 'add-candidate', label: 'Add Candidate' },
+          { id: 'voice-assistant', label: 'Voice Assistant' },
+          { id: 'interviews', label: 'Interviews' },
+          { id: 'candidates', label: 'Candidate List' },
+          { id: 'resumes', label: 'Resumes' }
+        ].map((tab) => (
+          <button
+            type="button"
+            role="tab"
+            id={`tab-${tab.id}`}
+            aria-selected={activeTab === tab.id}
+            aria-controls={`panel-${tab.id}`}
+            className={`dashboard-tab ${activeTab === tab.id ? 'active' : ''}`}
+            key={tab.id}
+            onClick={() => switchTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="dashboard-main">
+      {activeTab === 'overview' && (
+      <section className="analytics-dashboard" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <div className="analytics-heading">
+          <div>
+            <p className="analytics-eyebrow">Welcome back, {user.name}</p>
+            <h2 id="analytics-heading">Hiring Overview</h2>
+            <p className="analytics-subtitle">Your candidate pipeline at a glance.</p>
+          </div>
+          <button type="button" className="analytics-add-button" onClick={() => switchTab('add-candidate')}>
+            <span aria-hidden="true">+</span> Add candidate
+          </button>
+        </div>
+
+        <div className="analytics-top-grid">
+          <button type="button" className="analytics-card analytics-stat-card analytics-card-button" onClick={() => handleStatusChartClick(null)}>
+            <p className="analytics-card-title">Total Candidates</p>
+            <strong className="analytics-stat-value">{totalCandidates}</strong>
+            <span className="analytics-card-note">All saved candidate records</span>
+          </button>
+
+          <article className="analytics-card analytics-donut-card">
+            <div>
+              <p className="analytics-card-title">Candidate Status</p>
+              <div className="analytics-legend">
+                {candidateStatusCounts.map((group) => (
+                  <button
+                    type="button"
+                    className="analytics-legend-item analytics-chart-button"
+                    key={group.color}
+                    onClick={() => handleStatusChartClick(group.color)}
+                    aria-label={`Show ${group.count} ${group.label.toLowerCase()} in candidate list`}
+                  >
+                    <span style={{ backgroundColor: group.hex }} />
+                    <span>{group.label}</span>
+                    <strong>{group.count}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="analytics-donut" aria-label={`Candidate status distribution across ${totalCandidates} candidates`}>
+              <svg viewBox="0 0 120 120" role="group" aria-label="Select a status to see matching candidates">
+                <circle cx="60" cy="60" r="44" className="analytics-donut-track" />
+                {donutSegments.map((group) => group.count > 0 && (
+                  <circle
+                    key={group.color}
+                    cx="60"
+                    cy="60"
+                    r="44"
+                    fill="none"
+                    stroke={group.hex}
+                    strokeWidth="16"
+                    strokeDasharray={group.dashArray}
+                    strokeDashoffset={group.dashOffset}
+                    transform="rotate(-90 60 60)"
+                    className="analytics-donut-segment"
+                    role="button"
+                    tabIndex="0"
+                    aria-label={`Show ${group.count} ${group.label.toLowerCase()}`}
+                    onClick={() => handleStatusChartClick(group.color)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        handleStatusChartClick(group.color);
+                      }
+                    }}
+                  />
+                ))}
+              </svg>
+              <div className="analytics-donut-center">
+                <span>Total</span>
+                <strong>{totalCandidates}</strong>
+              </div>
+            </div>
+          </article>
+
+          <button
+            type="button"
+            className="analytics-card analytics-stat-card analytics-card-button"
+            onClick={showScheduledInterviews}
+            aria-label={`View ${scheduledInterviews} scheduled interviews`}
+          >
+            <p className="analytics-card-title">Scheduled Interviews</p>
+            <strong className="analytics-stat-value">{scheduledInterviews}</strong>
+            <span className="analytics-card-note">Candidates with an interview scheduled</span>
+          </button>
+        </div>
+
+        <div className="analytics-bottom-grid">
+          <article className="analytics-card analytics-line-card">
+            <div className="analytics-card-heading">
+              <div>
+                <p className="analytics-card-title">Candidate Activity</p>
+                <span className="analytics-card-note">New candidate records by month</span>
+              </div>
+              <span className="analytics-period">Last 6 months</span>
+            </div>
+            <svg className="analytics-line-chart" viewBox="0 0 640 205" role="img" aria-label="New candidate records by month over the last six months">
+              {[38, 94, 150].map((y) => (
+                <line key={y} x1="40" y1={y} x2="600" y2={y} className="analytics-grid-line" />
+              ))}
+              <polyline
+                points={monthlyLinePoints.map((point) => `${point.x},${point.y}`).join(' ')}
+                className="analytics-line"
+              />
+              {monthlyLinePoints.map((point) => (
+                <circle
+                  key={point.key}
+                  cx={point.x}
+                  cy={point.y}
+                  r="5"
+                  className="analytics-line-point analytics-line-point-clickable"
+                  role="button"
+                  tabIndex="0"
+                  aria-label={`Show ${point.count} candidates added in ${point.label}`}
+                  onClick={() => handleMonthChartClick(point.key)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      handleMonthChartClick(point.key);
+                    }
+                  }}
+                >
+                  <title>{`${point.label}: ${point.count} candidates`}</title>
+                </circle>
+              ))}
+              {monthlyLinePoints.map((point) => (
+                <text key={`label-${point.key}`} x={point.x} y="184" textAnchor="middle" className="analytics-axis-label">
+                  {point.label}
+                </text>
+              ))}
+            </svg>
+          </article>
+
+          <article className="analytics-card analytics-status-bars-card">
+            <p className="analytics-card-title">Candidates by Status</p>
+            <div className="analytics-status-bars">
+              {candidateStatusCounts.map((group) => (
+                <button
+                  type="button"
+                  className="analytics-status-bar-column analytics-chart-button"
+                  key={group.color}
+                  onClick={() => handleStatusChartClick(group.color)}
+                  aria-label={`Show ${group.count} ${group.label.toLowerCase()} in candidate list`}
+                >
+                  <strong>{group.count}</strong>
+                  <div className="analytics-status-bar-track">
+                    <span
+                      className="analytics-status-bar"
+                      style={{
+                        backgroundColor: group.hex,
+                        height: `${(group.count / maxStatusCount) * 100}%`
+                      }}
+                    />
+                  </div>
+                  <span>{group.label}</span>
+                </button>
+              ))}
+            </div>
+          </article>
+
+          <article className="analytics-card analytics-status-bars-card analytics-experience-card">
+            <p className="analytics-card-title">Years of Experience</p>
+            <span className="analytics-card-note">Candidate experience distribution</span>
+            <div className="analytics-status-bars">
+              {candidateExperienceCounts.map((range) => (
+                <button
+                  type="button"
+                  className="analytics-status-bar-column analytics-chart-button"
+                  key={range.key}
+                  onClick={() => handleExperienceChartClick(range.key)}
+                  aria-label={`Show ${range.count} candidates with ${range.label.toLowerCase()}`}
+                >
+                  <strong>{range.count}</strong>
+                  <div className="analytics-status-bar-track">
+                    <span
+                      className="analytics-status-bar"
+                      style={{
+                        backgroundColor: range.color,
+                        height: `${(range.count / maxExperienceCount) * 100}%`
+                      }}
+                    />
+                  </div>
+                  <span>{range.label}</span>
+                </button>
+              ))}
+            </div>
+          </article>
+        </div>
+      </section>
+      )}
+
+      {(activeTab === 'add-candidate' || activeTab === 'voice-assistant') && (
+      <main className="grid-layout" id={`panel-${activeTab}`} role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
+        {activeTab === 'add-candidate' && (
         <section className="card">
           <h2>{editingCandidateId ? 'Edit Candidate' : 'Add Candidate'}</h2>
           <form onSubmit={handleSubmit} className="candidate-form">
@@ -711,10 +1563,7 @@ function App() {
               onChange={handleChange}
               placeholder="Email"
             />
-            <div className="candidate-fields-row">
-              <input type="date" name="dateOfBirth" value={form.dateOfBirth} onChange={handleChange} aria-label="Date of birth" />
-              <input type="text" name="designation" value={form.designation} onChange={handleChange} placeholder="Designation" />
-            </div>
+            <input type="text" name="designation" value={form.designation} onChange={handleChange} placeholder="Designation" />
             <div className="candidate-fields-row">
               <input type="number" name="yearsOfExperience" value={form.yearsOfExperience} onChange={handleChange} placeholder="Years of experience" min="0" step="0.5" />
               <input type="text" name="higherQualification" value={form.higherQualification} onChange={handleChange} placeholder="Higher qualification" />
@@ -743,7 +1592,9 @@ function App() {
             )}
           </form>
         </section>
+        )}
 
+        {activeTab === 'voice-assistant' && (
         <section className="card">
           <h2>Voice Assistant</h2>
           <p className="voice-context">
@@ -772,6 +1623,11 @@ function App() {
                 <strong>{message.speaker}</strong>{message.text}
               </p>
             )) : <p>Select a candidate from the list to start the scripted interview.</p>}
+            {!voiceCandidate && (
+              <button type="button" className="table-action" onClick={() => switchTab('candidates')}>
+                Choose from candidate list
+              </button>
+            )}
           </div>
 
           <div className="transcript-box">
@@ -779,11 +1635,157 @@ function App() {
             <p>{voiceText || 'No response captured yet.'}</p>
           </div>
         </section>
+        )}
       </main>
+      )}
 
-      <section className="card table-card">
+      {activeTab === 'interviews' && (
+      <section className="interviews-layout" id="panel-interviews" role="tabpanel" aria-labelledby="tab-interviews">
+        <div className="card interview-schedule-card">
+          <p className="eyebrow">Interview assignment</p>
+          <h2>Schedule Interview</h2>
+          <p className="interviews-description">Assign an interviewer, choose the date and time, and notify both participants by email.</p>
+          <form className="interview-form" onSubmit={handleScheduleInterview}>
+            <label>
+              Candidate
+              <select name="candidateId" value={scheduleForm.candidateId} onChange={handleScheduleChange}>
+                <option value="">Select candidate</option>
+                {candidates.map((candidate) => (
+                  <option key={candidate.Id} value={candidate.Id}>
+                    {candidate.FirstName} {candidate.LastName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Interviewer
+              <select name="interviewerId" value={scheduleForm.interviewerId} onChange={handleScheduleChange}>
+                <option value="">Select interviewer</option>
+                {interviewers.map((interviewer) => (
+                  <option key={interviewer.Id} value={interviewer.Id}>
+                    {interviewer.Name} ({interviewer.Email})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="interview-fields-row">
+              <div className="interview-date-field">
+                <label htmlFor="interview-date">Date</label>
+                <InterviewDatePicker
+                  value={scheduleForm.date}
+                  minDate={formatDateForInput(new Date())}
+                  onChange={(date) => setScheduleForm((current) => ({ ...current, date }))}
+                />
+                <div className="quick-date-options" aria-label="Quick interview dates">
+                  {getQuickInterviewDates().map((option) => (
+                    <button
+                      type="button"
+                      key={option.label}
+                      className={scheduleForm.date === option.date ? 'selected' : ''}
+                      onClick={() => setScheduleForm((current) => ({ ...current, date: option.date }))}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label>
+                Time
+                <InterviewTimePicker
+                  value={scheduleForm.time}
+                  onChange={(time) => setScheduleForm((current) => ({ ...current, time }))}
+                />
+              </label>
+            </div>
+            <div className="interview-fields-row">
+              <label>
+                Duration
+                <select name="durationMinutes" value={scheduleForm.durationMinutes} onChange={handleScheduleChange}>
+                  <option value={30}>30 minutes</option>
+                  <option value={45}>45 minutes</option>
+                  <option value={60}>60 minutes</option>
+                  <option value={90}>90 minutes</option>
+                </select>
+              </label>
+              <label>
+                Meeting link
+                <input type="url" name="meetingLink" value={scheduleForm.meetingLink} onChange={handleScheduleChange} placeholder="https://meet.example.com/..." />
+              </label>
+            </div>
+            <button type="submit" disabled={isSchedulingInterview}>
+              {isSchedulingInterview ? 'Scheduling...' : 'Schedule & Send Email'}
+            </button>
+            {status.message && <p className={`status-message ${status.type}`}>{status.message}</p>}
+          </form>
+        </div>
+
+        <div className="card table-card">
+          <div className="table-heading">
+            <div>
+              <p className="eyebrow">Assignments</p>
+              <h2>Scheduled Interviews</h2>
+            </div>
+          </div>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Candidate</th>
+                  <th>Interviewer</th>
+                  <th>Date & time</th>
+                  <th>Duration</th>
+                  <th>Status</th>
+                  <th>Meeting</th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoadingInterviews && (
+                  <tr><td colSpan="6" className="empty-state">Loading scheduled interviews...</td></tr>
+                )}
+                {!isLoadingInterviews && interviewList.map((interview) => (
+                  <tr key={interview.Id}>
+                    <td>{interview.FirstName} {interview.LastName}<small className="table-subtext">{interview.CandidateEmail || 'No email'}</small></td>
+                    <td>{interview.InterviewerName}<small className="table-subtext">{interview.InterviewerEmail}</small></td>
+                    <td>{new Date(interview.SlotDate).toLocaleString()}</td>
+                    <td>{interview.DurationMinutes} min</td>
+                    <td><span className="interview-status">{interview.Status}</span></td>
+                    <td>{interview.MeetingLink ? <a className="resume-open-button" href={interview.MeetingLink} target="_blank" rel="noopener noreferrer">Join meeting</a> : 'Not provided'}</td>
+                  </tr>
+                ))}
+                {!isLoadingInterviews && !interviewList.length && (
+                  <tr><td colSpan="6" className="empty-state">No interviews scheduled yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      )}
+
+      {activeTab === 'candidates' && (
+      <section className="card table-card" id="panel-candidates" role="tabpanel" aria-labelledby="tab-candidates">
         <div className="table-heading">
-          <h2>Candidate List</h2>
+          <div>
+            <h2>Candidate List</h2>
+            {(activeStatusGroup || selectedMonth || activeExperienceGroup) && (
+              <div className="candidate-filter-summary">
+                <span>
+                  Showing {activeStatusGroup || activeExperienceGroup || `candidates added in ${monthlyCandidateCounts.find((month) => month.key === selectedMonth)?.label}`}
+                </span>
+                <button
+                  type="button"
+                  className="clear-filter-button"
+                  onClick={() => {
+                    setSelectedStatus(null);
+                    setSelectedMonth(null);
+                    setSelectedExperience(null);
+                  }}
+                >
+                  Clear filter
+                </button>
+              </div>
+            )}
+          </div>
           <input
             type="search"
             value={searchTerm}
@@ -838,6 +1840,73 @@ function App() {
           </table>
         </div>
       </section>
+      )}
+
+      {activeTab === 'resumes' && (
+      <section className="card table-card resumes-card" id="panel-resumes" role="tabpanel" aria-labelledby="tab-resumes">
+        <div className="table-heading">
+          <div>
+            <p className="eyebrow">Candidate documents</p>
+            <h2>Resumes</h2>
+            <p className="resumes-description">Open the original resume file uploaded for each candidate.</p>
+          </div>
+          <input
+            type="search"
+            value={resumeSearchTerm}
+            onChange={(event) => setResumeSearchTerm(event.target.value)}
+            placeholder="Search candidates or resumes"
+            aria-label="Search candidates or resumes"
+          />
+        </div>
+        <div className="table-scroll">
+          <table className="resume-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Location</th>
+                <th>Resume</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {isLoadingCandidates && (
+                <tr className="loading-row">
+                  <td colSpan="4"><span className="table-loader" />Loading resumes from HR records...</td>
+                </tr>
+              )}
+              {!isLoadingCandidates && filteredResumeCandidates.map((candidate) => (
+                <tr key={candidate.Id}>
+                  <td className="resume-candidate-name">{candidate.FirstName} {candidate.LastName}</td>
+                  <td>{candidate.Address || 'Not provided'}</td>
+                  <td>{candidate.ResumeFileName || 'No resume uploaded'}</td>
+                  <td>
+                    {candidate.ResumeFileName
+                      ? (
+                        <a
+                          className="resume-open-button"
+                          href={`${API_URL}/candidates/${candidate.Id}/resume`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open original resume
+                        </a>
+                      )
+                      : '—'}
+                  </td>
+                </tr>
+              ))}
+              {!isLoadingCandidates && !filteredResumeCandidates.length && (
+                <tr>
+                  <td colSpan="4" className="empty-state">No candidates match your search.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      )}
+      </div>
+      </div>
     </div>
   );
 }
