@@ -11,6 +11,7 @@ This project is a starter implementation for an HR interview scheduling system w
 - `client/` - React frontend
 - `server/` - Express API
 - `database/` - SQL schema
+- `APPLICATION_FLOWS.md` - End-to-end user workflows and API overview
 
 ## Quick Start
 

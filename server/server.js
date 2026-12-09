@@ -103,10 +103,16 @@ async function connectToDatabase() {
       IF COL_LENGTH('Candidates', 'ResumeFileName') IS NULL ALTER TABLE Candidates ADD ResumeFileName NVARCHAR(255) NULL;
       IF COL_LENGTH('Candidates', 'ResumeContent') IS NULL ALTER TABLE Candidates ADD ResumeContent VARBINARY(MAX) NULL;
       IF COL_LENGTH('Candidates', 'ResumeContentType') IS NULL ALTER TABLE Candidates ADD ResumeContentType NVARCHAR(100) NULL;
+      IF COL_LENGTH('Candidates', 'AvailableDate') IS NULL ALTER TABLE Candidates ADD AvailableDate DATETIME NULL;
+      IF COL_LENGTH('Candidates', 'AvailabilityText') IS NULL ALTER TABLE Candidates ADD AvailabilityText NVARCHAR(MAX) NULL;
     `);
     await sql.query(`
       IF COL_LENGTH('InterviewSlots', 'MeetingLink') IS NULL
         ALTER TABLE InterviewSlots ADD MeetingLink NVARCHAR(500) NULL;
+    `);
+    await sql.query(`
+      IF COL_LENGTH('InterviewRequests', 'Remarks') IS NULL
+        ALTER TABLE InterviewRequests ADD Remarks NVARCHAR(500) NULL;
     `);
     dbReady = true;
     console.log('SQL Server connected successfully');
@@ -139,7 +145,7 @@ const mobileInterviewQuestions = [
   'Are you comfortable relocating if the position requires it?',
   'What is your current CTC?',
   'What are your expected salary expectations?',
-  'We would like to schedule your interview for tomorrow at 11 AM. Would you be comfortable with that time?'
+  'Which date and time would you be available for the interview?'
 ];
 
 async function updateCandidateStatusById(candidateId, status) {
@@ -147,6 +153,50 @@ async function updateCandidateStatusById(candidateId, status) {
   request.input('id', sql.Int, candidateId);
   request.input('status', sql.NVarChar(50), status);
   await request.query('UPDATE Candidates SET Status = @status WHERE Id = @id');
+}
+
+async function updatePastInterviewStatuses() {
+  await sql.query(`
+    UPDATE ir
+    SET Status = 'Completed',
+        Remarks = COALESCE(
+          NULLIF(LTRIM(RTRIM(ir.Remarks)), ''),
+          'Automatically marked completed because the scheduled interview date has passed.'
+        )
+    FROM InterviewRequests ir
+    INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+    WHERE s.SlotDate < CONVERT(date, GETDATE())
+      AND ir.Status IN ('Confirmed', 'Scheduled', 'Pending');
+
+    UPDATE ir
+    SET Remarks = 'Automatically marked completed because the scheduled interview date has passed.'
+    FROM InterviewRequests ir
+    INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+    WHERE s.SlotDate < CONVERT(date, GETDATE())
+      AND ir.Status = 'Completed'
+      AND NULLIF(LTRIM(RTRIM(ir.Remarks)), '') IS NULL;
+
+    UPDATE c
+    SET Status = 'Interview completed'
+    FROM Candidates c
+    WHERE c.Status = 'Interview scheduled'
+      AND EXISTS (
+        SELECT 1
+        FROM InterviewRequests ir
+        INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+        WHERE ir.CandidateId = c.Id
+          AND ir.Status = 'Completed'
+          AND s.SlotDate < CONVERT(date, GETDATE())
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM InterviewRequests ir
+        INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+        WHERE ir.CandidateId = c.Id
+          AND s.SlotDate >= CONVERT(date, GETDATE())
+          AND ir.Status IN ('Confirmed', 'Scheduled')
+      );
+  `);
 }
 
 async function saveVoiceTranscript(candidateId, transcript, outcome) {
@@ -158,6 +208,76 @@ async function saveVoiceTranscript(candidateId, transcript, outcome) {
     INSERT INTO VoiceCallLogs (CandidateId, Transcript, Outcome)
     VALUES (@candidateId, @transcript, @outcome)
   `);
+}
+
+function parseCandidateAvailability(text) {
+  const value = String(text || '').trim();
+  const normalized = value.toLowerCase();
+  const now = new Date();
+  let date = null;
+
+  if (/\btomorrow\b/.test(normalized)) {
+    date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  } else if (/\btoday\b/.test(normalized)) {
+    date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  } else {
+    const numericDate = normalized.match(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b/);
+    if (numericDate) {
+      const month = Number(numericDate[1]) - 1;
+      const day = Number(numericDate[2]);
+      let year = numericDate[3] ? Number(numericDate[3]) : now.getFullYear();
+      if (year < 100) year += 2000;
+      date = new Date(year, month, day);
+    } else {
+      const monthNames = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+      const monthDate = normalized.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,\s*(\d{4}))?\b/);
+      if (monthDate) {
+        const month = monthNames.indexOf(monthDate[1]);
+        const day = Number(monthDate[2]);
+        const year = monthDate[3] ? Number(monthDate[3]) : now.getFullYear();
+        date = new Date(year, month, day);
+      } else {
+        const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+        const weekdayMatch = normalized.match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+        if (weekdayMatch) {
+          const targetDay = weekdays.indexOf(weekdayMatch[1]);
+          date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          const difference = (targetDay - date.getDay() + 7) % 7 || 7;
+          date.setDate(date.getDate() + difference);
+        }
+      }
+    }
+  }
+
+  const timeMatch = normalized.match(/\b(?:at\s*)?(1[0-2]|[0-9])(?::([0-5][0-9]))?\s*(am|pm)\b|\b(?:at\s*)?([01]?\d|2[0-3]):([0-5]\d)\b/);
+  let timeFound = false;
+  if (timeMatch) {
+    timeFound = true;
+    let hour;
+    let minutes = 0;
+    if (timeMatch[3]) {
+      hour = Number(timeMatch[1]);
+      minutes = Number(timeMatch[2] || 0);
+      if (timeMatch[3] === 'pm' && hour !== 12) hour += 12;
+      if (timeMatch[3] === 'am' && hour === 12) hour = 0;
+    } else {
+      hour = Number(timeMatch[4]);
+      minutes = Number(timeMatch[5]);
+    }
+    if (date) {
+      date.setHours(hour, minutes, 0, 0);
+    }
+  }
+
+  if (date && date <= now) {
+    date = null;
+  }
+
+  return {
+    availableDate: date && timeFound ? date : null,
+    parsed: Boolean(date && timeFound),
+    text: value
+  };
 }
 
 function escapeResumePattern(value) {
@@ -578,10 +698,11 @@ app.get('/api/candidates', async (req, res) => {
       return res.status(503).json({ message: 'Database is not connected' });
     }
 
+    await updatePastInterviewStatuses();
     const result = await sql.query(`
       SELECT Id, FirstName, LastName, Phone, Email, DateOfBirth, Designation,
              Address, YearsOfExperience, HigherQualification, ResumeFileName,
-             Status, CreatedAt
+             Status, CreatedAt, AvailableDate, AvailabilityText
       FROM Candidates
       ORDER BY CreatedAt DESC
     `);
@@ -806,6 +927,48 @@ app.delete('/api/candidates/:id', async (req, res) => {
   }
 });
 
+app.post('/api/candidates/:id/availability', async (req, res) => {
+  const candidateId = Number(req.params.id);
+  const transcript = String(req.body.transcript || '').trim();
+
+  if (!candidateId || !transcript) {
+    return res.status(400).json({ message: 'Candidate and availability text are required.' });
+  }
+
+  try {
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
+
+    const availability = parseCandidateAvailability(transcript);
+    const request = new sql.Request();
+    request.input('id', sql.Int, candidateId);
+    request.input('availabilityText', sql.NVarChar(sql.MAX), transcript);
+    request.input('availableDate', sql.DateTime, availability.availableDate);
+    request.input('status', sql.NVarChar(50), 'Available date received');
+    await request.query(`
+      UPDATE Candidates
+      SET AvailabilityText = @availabilityText,
+          AvailableDate = @availableDate,
+          Status = @status
+      WHERE Id = @id
+    `);
+
+    const formattedDate = availability.availableDate
+      ? availability.availableDate.toLocaleString('en-IN', { dateStyle: 'full', timeStyle: 'short' })
+      : null;
+
+    res.json({
+      parsed: availability.parsed,
+      availableDate: availability.availableDate ? availability.availableDate.toISOString() : null,
+      formattedDate,
+      message: formattedDate
+        ? `Candidate availability saved for ${formattedDate}.`
+        : 'Candidate availability text was saved, but the date and time could not be parsed.'
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.post('/api/voice/call', async (req, res) => {
   const candidateId = Number(req.body.candidateId);
 
@@ -895,25 +1058,59 @@ app.post('/api/twilio/voice/answer', async (req, res) => {
     if (step === 0 && !/yes|sure|okay|fine|good/i.test(answer)) {
       await updateCandidateStatusById(candidateId, 'Available date requested');
       const gather = response.gather({ input: 'speech', action: `${publicApiUrl}/api/twilio/voice/answer?candidateId=${candidateId}&step=-1`, method: 'POST', speechTimeout: 'auto' });
-      gather.say('No problem. What would be a convenient time for you?');
+      gather.say('No problem. Please tell me the date and time when you would be available.');
       response.say('We did not hear a response. Goodbye.');
       response.hangup();
       return res.type('text/xml').send(response.toString());
     }
 
     if (step === -1) {
-      await updateCandidateStatusById(candidateId, 'Available date received');
+      const availability = parseCandidateAvailability(transcript);
+      const availabilityRequest = new sql.Request();
+      availabilityRequest.input('id', sql.Int, candidateId);
+      availabilityRequest.input('availabilityText', sql.NVarChar(sql.MAX), transcript);
+      availabilityRequest.input('availableDate', sql.DateTime, availability.availableDate);
+      availabilityRequest.input('status', sql.NVarChar(50), 'Available date received');
+      await availabilityRequest.query(`
+        UPDATE Candidates
+        SET AvailabilityText = @availabilityText,
+            AvailableDate = @availableDate,
+            Status = @status
+        WHERE Id = @id
+      `);
       await saveVoiceTranscript(candidateId, transcript, 'Available date received');
-      response.say(`Thank you. I have noted ${transcript} as your convenient time. HR will follow up with the interview details.`);
+      const formattedDate = availability.availableDate
+        ? availability.availableDate.toLocaleString('en-IN', { dateStyle: 'full', timeStyle: 'short' })
+        : null;
+      response.say(formattedDate
+        ? `Thank you. I have noted your availability as ${formattedDate}. HR will follow up with the interview details.`
+        : `Thank you. I have noted ${transcript} as your availability. HR will follow up with the interview details.`);
       response.hangup();
       return res.type('text/xml').send(response.toString());
     }
 
     const questionIndex = step - 1;
     if (questionIndex === mobileInterviewQuestions.length - 1) {
-      const scheduled = /yes|sure|okay|works|comfortable/i.test(answer);
-      await updateCandidateStatusById(candidateId, scheduled ? 'Interview scheduled' : 'Available date requested');
-      response.say(scheduled ? 'Great. Your interview has been scheduled for tomorrow at 11 AM. You will receive the interview details shortly. Thank you.' : 'Thank you. HR will follow up with the next available interview time.');
+      const availability = parseCandidateAvailability(transcript);
+      const availabilityRequest = new sql.Request();
+      availabilityRequest.input('id', sql.Int, candidateId);
+      availabilityRequest.input('availabilityText', sql.NVarChar(sql.MAX), transcript);
+      availabilityRequest.input('availableDate', sql.DateTime, availability.availableDate);
+      availabilityRequest.input('status', sql.NVarChar(50), 'Available date received');
+      await availabilityRequest.query(`
+        UPDATE Candidates
+        SET AvailabilityText = @availabilityText,
+            AvailableDate = @availableDate,
+            Status = @status
+        WHERE Id = @id
+      `);
+      await saveVoiceTranscript(candidateId, transcript, 'Available date received');
+      const formattedDate = availability.availableDate
+        ? availability.availableDate.toLocaleString('en-IN', { dateStyle: 'full', timeStyle: 'short' })
+        : null;
+      response.say(formattedDate
+        ? `Thank you. I have noted your availability as ${formattedDate}. HR will follow up with the interview details.`
+        : `Thank you. I have noted ${transcript} as your availability. HR will follow up with the interview details.`);
       response.hangup();
       return res.type('text/xml').send(response.toString());
     }
@@ -949,8 +1146,9 @@ app.get('/api/interviewers', async (req, res) => {
 app.get('/api/interviews', async (req, res) => {
   try {
     if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
+    await updatePastInterviewStatuses();
     const result = await sql.query(`
-      SELECT ir.Id, ir.Status, ir.RequestedAt, ir.ConfirmedAt,
+      SELECT ir.Id, ir.Status, ir.Remarks, ir.RequestedAt, ir.ConfirmedAt,
              c.Id AS CandidateId, c.FirstName, c.LastName, c.Email AS CandidateEmail,
              i.Id AS InterviewerId, i.Name AS InterviewerName, i.Email AS InterviewerEmail,
              s.SlotDate, s.DurationMinutes, s.MeetingLink
@@ -961,6 +1159,94 @@ app.get('/api/interviews', async (req, res) => {
       ORDER BY s.SlotDate DESC
     `);
     res.json(result.recordset);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/interviews/:id', async (req, res) => {
+  const interviewId = Number(req.params.id);
+  const { status, remarks } = req.body;
+  const allowedStatuses = ['Confirmed', 'Completed', 'Missed', 'No Show', 'Cancelled', 'Rescheduled'];
+
+  if (!Number.isInteger(interviewId) || interviewId <= 0) {
+    return res.status(400).json({ message: 'A valid interview id is required.' });
+  }
+  if (!allowedStatuses.includes(status)) {
+    return res.status(400).json({ message: 'Select a valid interview status.' });
+  }
+  if (typeof remarks !== 'string' || remarks.length > 500) {
+    return res.status(400).json({ message: 'Remarks must be 500 characters or fewer.' });
+  }
+
+  try {
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, interviewId);
+    request.input('status', sql.NVarChar(50), status);
+    request.input('remarks', sql.NVarChar(500), remarks.trim() || null);
+    const result = await request.query(`
+      SET XACT_ABORT ON;
+      BEGIN TRANSACTION;
+
+      DECLARE @UpdatedInterview TABLE (
+        Id INT,
+        CandidateId INT,
+        Status NVARCHAR(50),
+        Remarks NVARCHAR(500)
+      );
+
+      UPDATE ir
+      SET Status = @status, Remarks = @remarks
+      OUTPUT INSERTED.Id, INSERTED.CandidateId, INSERTED.Status, INSERTED.Remarks
+        INTO @UpdatedInterview
+      FROM InterviewRequests ir
+      INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+      WHERE ir.Id = @id AND s.SlotDate < CONVERT(date, GETDATE());
+
+      IF NOT EXISTS (SELECT 1 FROM @UpdatedInterview)
+      BEGIN
+        ROLLBACK TRANSACTION;
+        SELECT CAST(0 AS bit) AS Updated;
+      END
+      ELSE
+      BEGIN
+        UPDATE c
+        SET Status = CASE
+          WHEN EXISTS (
+            SELECT 1
+            FROM InterviewRequests activeIr
+            INNER JOIN InterviewSlots activeSlot ON activeSlot.Id = activeIr.SlotId
+            WHERE activeIr.CandidateId = c.Id
+              AND activeIr.Status IN ('Confirmed', 'Scheduled')
+              AND activeSlot.SlotDate >= CONVERT(date, GETDATE())
+          ) THEN 'Interview scheduled'
+          WHEN @status = 'Completed' THEN 'Interview completed'
+          WHEN @status = 'Missed' THEN 'Interview missed'
+          WHEN @status = 'No Show' THEN 'Interview no-show'
+          WHEN @status = 'Cancelled' THEN 'Interview cancelled'
+          WHEN @status = 'Rescheduled' THEN 'Interview rescheduled'
+          ELSE 'Interview scheduled'
+        END
+        FROM Candidates c
+        INNER JOIN @UpdatedInterview updated ON updated.CandidateId = c.Id;
+
+        COMMIT TRANSACTION;
+
+        SELECT CAST(1 AS bit) AS Updated, updated.Id, updated.CandidateId,
+               updated.Status, updated.Remarks, c.Status AS CandidateStatus
+        FROM @UpdatedInterview updated
+        INNER JOIN Candidates c ON c.Id = updated.CandidateId;
+      END
+    `);
+
+    if (!result.recordset[0]?.Updated) {
+      return res.status(404).json({ message: 'Past interview not found.' });
+    }
+
+    const { Updated, CandidateStatus, ...interview } = result.recordset[0];
+    res.json({ interview, candidateStatus: CandidateStatus });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

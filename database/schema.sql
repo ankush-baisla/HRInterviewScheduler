@@ -27,6 +27,8 @@ CREATE TABLE Candidates (
     ResumeFileName NVARCHAR(255) NULL,
     ResumeContent VARBINARY(MAX) NULL,
     ResumeContentType NVARCHAR(100) NULL,
+    AvailableDate DATETIME NULL,
+    AvailabilityText NVARCHAR(MAX) NULL,
     Status NVARCHAR(50) NOT NULL DEFAULT 'New',
     CreatedAt DATETIME NOT NULL DEFAULT GETDATE()
 );
@@ -55,6 +57,7 @@ CREATE TABLE InterviewRequests (
     InterviewerId INT NOT NULL,
     SlotId INT NOT NULL,
     Status NVARCHAR(50) NOT NULL DEFAULT 'Pending',
+    Remarks NVARCHAR(500) NULL,
     RequestedAt DATETIME NOT NULL DEFAULT GETDATE(),
     ConfirmedAt DATETIME NULL,
     CONSTRAINT FK_InterviewRequests_Candidates FOREIGN KEY (CandidateId) REFERENCES Candidates(Id),
