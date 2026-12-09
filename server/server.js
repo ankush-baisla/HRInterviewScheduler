@@ -104,6 +104,10 @@ async function connectToDatabase() {
       IF COL_LENGTH('Candidates', 'ResumeContent') IS NULL ALTER TABLE Candidates ADD ResumeContent VARBINARY(MAX) NULL;
       IF COL_LENGTH('Candidates', 'ResumeContentType') IS NULL ALTER TABLE Candidates ADD ResumeContentType NVARCHAR(100) NULL;
     `);
+    await sql.query(`
+      IF COL_LENGTH('InterviewSlots', 'MeetingLink') IS NULL
+        ALTER TABLE InterviewSlots ADD MeetingLink NVARCHAR(500) NULL;
+    `);
     dbReady = true;
     console.log('SQL Server connected successfully');
   } catch (error) {
@@ -156,14 +160,43 @@ async function saveVoiceTranscript(candidateId, transcript, outcome) {
   `);
 }
 
+function escapeResumePattern(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const resumeFieldNames = [
+  'full name', 'candidate name', 'email', 'phone', 'mobile', 'date of birth', 'dob',
+  'designation', 'job title', 'position', 'current role', 'role', 'address',
+  'current address', 'present address', 'permanent address', 'home address',
+  'residential address', 'address/location', 'address / location',
+  'location/address', 'location / address', 'location', 'current location',
+  'present location', 'city', 'town', 'residence', 'hometown', 'based in',
+  'residing in', 'years of experience', 'experience', 'qualification', 'education'
+];
+
 function findResumeValue(text, labels) {
-  const pattern = new RegExp(`(?:${labels.join('|')})\\s*[:\\-]\\s*([^\\n\\r]+)`, 'i');
-  return text.match(pattern)?.[1]?.trim() || '';
+  const labelPattern = labels
+    .map(escapeResumePattern)
+    .sort((first, second) => second.length - first.length)
+    .join('|');
+  const lineStart = `(?:^|[\\n\\r|;]|[\\t ]{2,})[\\t ]*(?:[^A-Za-z0-9\\s]{1,3}[\\t ]*)?(?:${labelPattern})\\b`;
+  const separator = '(?:[\\t ]*[:=\\-–—][\\t ]*(?:\\r?\\n[\\t ]*)?|[\\t ]*\\r?\\n[\\t ]*|[\\t ]+)';
+  const value = new RegExp(`${lineStart}${separator}([^\\n\\r|;]+)`, 'i').exec(text)?.[1] || '';
+  const nextFieldLabels = resumeFieldNames
+    .map(escapeResumePattern)
+    .sort((first, second) => second.length - first.length)
+    .join('|');
+  const nextFieldPattern = new RegExp(
+    `[\\t ]+(?:${nextFieldLabels})\\b[\\t ]*[:=\\-–—].*$`,
+    'i'
+  );
+  return value.replace(nextFieldPattern, '').replace(/[|;,\\s]+$/, '').trim();
 }
 
 function findResumeSectionValue(text, labels) {
-  const lines = text.split(/\n/).map((line) => line.trim()).filter(Boolean);
-  const sectionPattern = new RegExp(`^(?:${labels.join('|')})(?:\\s*[:\\-]\\s*(.*))?$`, 'i');
+  const lines = text.split(/\n/).map((line) => line.trim().replace(/^[^A-Za-z0-9\s]{1,3}[\t ]*/, '')).filter(Boolean);
+  const labelPattern = labels.map(escapeResumePattern).sort((first, second) => second.length - first.length).join('|');
+  const sectionPattern = new RegExp(`^(?:${labelPattern})(?:\\s*[:=\\-–—]\\s*(.*))?$`, 'i');
   const sectionIndex = lines.findIndex((line) => sectionPattern.test(line));
 
   if (sectionIndex === -1) {
@@ -175,7 +208,7 @@ function findResumeSectionValue(text, labels) {
     return sectionMatch[1].trim();
   }
 
-  const sectionHeadings = /^(experience|work experience|employment|skills|technical skills|projects|certifications|achievements|references|personal details|contact|objective|summary)$/i;
+  const sectionHeadings = /^(experience|work experience|employment|skills|technical skills|projects|certifications|achievements|references|personal details|contact|contact information|email|phone|mobile|address|current address|present address|permanent address|home address|residential address|address\s*\/\s*location|location\s*\/\s*address|location|current location|present location|city|town|residence|hometown|designation|job title|position|role|date of birth|dob|education|qualification|objective|summary)(?:\s*[:= \-–—].*)?$/i;
   const values = [];
   for (const line of lines.slice(sectionIndex + 1)) {
     if (sectionHeadings.test(line)) {
@@ -212,20 +245,53 @@ function extractQualification(text) {
 
 function extractDesignation(text) {
   const roles = [
+    'Senior Software Engineer',
+    'Software Engineer',
+    'Full Stack Developer',
     'Backend Developer',
-    'QA Engineer',
     'Frontend Developer',
-    'Full Stack Developer'
-  ];
-  const rolePattern = new RegExp(`\\b(${roles.join('|')})\\b`, 'i');
+    'Quality Assurance Engineer',
+    'QA Engineer',
+    'Data Scientist',
+    'Data Analyst',
+    'Business Analyst',
+    'Project Manager',
+    'Product Manager',
+    'DevOps Engineer',
+    'Cloud Engineer',
+    'UI/UX Designer',
+    'Graphic Designer',
+    'HR Manager',
+    'Human Resources Specialist',
+    'Operations Manager',
+    'Sales Executive',
+    'Marketing Specialist',
+    'Web Developer',
+    'Accountant',
+    'Consultant',
+    'Recruiter',
+    'Designer',
+    'Developer',
+    'Engineer',
+    'Analyst',
+    'Manager',
+    'Administrator',
+    'Specialist',
+    'Executive',
+    'Intern'
+  ].sort((first, second) => second.length - first.length);
+  const rolePattern = new RegExp(`\\b(${roles.map(escapeResumePattern).join('|')})\\b`, 'i');
   return text.match(rolePattern)?.[1] || '';
 }
 
 function extractAddress(text) {
-  const directAddress = text.match(/\b(?:sector|plot|road|street|nagar|block|phase|flat|apartment|lane|colony)\s+[^\n]{2,120}?(?:\bIndia\b|\bKarnataka\b|\bDelhi\b|\bMaharashtra\b|\bUttar Pradesh\b)/i)?.[0]?.trim() || '';
-  const lines = text.split(/\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = text.split(/\n/).map((line) => line.trim().replace(/^[^A-Za-z0-9\s]{1,3}[\t ]*/, '')).filter(Boolean);
   const addressCandidates = lines.filter((line) => {
-    const looksLikeLocation = /\b\d{6}\b/.test(line) || /,\s*(?:India|Karnataka|Delhi|Maharashtra|Uttar Pradesh)\b/i.test(line);
+    const hasStreetAddress = /\b\d{1,6}\s+[\w.-]+(?:\s+[\w.-]+){0,6}\s+(?:road|street|st|avenue|ave|lane|drive|dr|nagar|block|phase|flat|apartment|colony|sector)\b/i.test(line);
+    const looksLikeLocation = /\b\d{5,6}(?:-\d{4})?\b/.test(line)
+      || /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(line)
+      || /,\s*(?:India|Karnataka|Delhi|Maharashtra|Uttar Pradesh|Haryana|California|New York|Texas|United States|USA|United Kingdom|UK|Canada|Australia)\b/i.test(line)
+      || hasStreetAddress;
     const looksLikeEmploymentDate = /\b(?:present|current|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|20\d{2})\b/i.test(line);
     return looksLikeLocation && !/@/.test(line) && !looksLikeEmploymentDate;
   });
@@ -234,15 +300,15 @@ function extractAddress(text) {
     const score = (line) => {
       let value = 0;
       if (/\b(?:sector|road|street|nagar|block|phase|flat|apartment|lane|colony)\b/i.test(line)) value += 3;
-      if (/\b\d{6}\b/.test(line)) value += 2;
-      if (/\b(?:karnataka|uttar pradesh|delhi|maharashtra|haryana)\b/i.test(line)) value += 1;
+      if (/\b\d{5,6}(?:-\d{4})?\b/.test(line)) value += 2;
+      if (/\b(?:karnataka|uttar pradesh|delhi|maharashtra|haryana|california|new york|texas|united states|usa|united kingdom|uk|canada|australia)\b/i.test(line)) value += 1;
       return value;
     };
 
     return score(second) - score(first);
   })[0] || '';
 
-  return directAddress || rankedAddress;
+  return rankedAddress;
 }
 
 function parseResumeDetails(text, fileName = '') {
@@ -264,7 +330,13 @@ function parseResumeDetails(text, fileName = '') {
     const words = line.split(/\s+/);
     return words.length >= 1 && words.length <= 4 && !contactPattern.test(line) && /^[A-Za-z .'-]+$/.test(line);
   });
-  const roleLine = lines.find((line) => extractDesignation(line) && !/@/.test(line) && !/\d{4,}/.test(line));
+  const roleLine = lines.slice(0, 12).find((line) => (
+    extractDesignation(line)
+    && line.length <= 100
+    && !/@/.test(line)
+    && !/\d{4,}/.test(line)
+    && !/^(?:skills?|experience|projects?|education|summary|objective)\b/i.test(line)
+  ));
   const roleLineName = roleLine
     ? roleLine.replace(new RegExp(`\\s*[-|,]?\\s*${extractDesignation(roleLine)}\\s*$`, 'i'), '').trim()
     : '';
@@ -274,6 +346,34 @@ function parseResumeDetails(text, fileName = '') {
   const email = cleanText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || '';
   const phone = cleanText.match(/(?:\+?\d[\d\s().-]{8,}\d)/)?.[0]?.trim() || '';
   const experience = cleanText.match(/(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)(?:\s+of\s+experience)?/i)?.[1] || '';
+  const addressLabels = [
+    'current address',
+    'present address',
+    'permanent address',
+    'home address',
+    'residential address',
+    'address/location',
+    'address / location',
+    'location/address',
+    'location / address',
+    'address',
+    'current location',
+    'present location',
+    'location',
+    'city',
+    'town',
+    'residence',
+    'hometown',
+    'based in',
+    'residing in'
+  ];
+  const address = findResumeSectionValue(cleanText, addressLabels)
+    || findResumeValue(cleanText, addressLabels)
+    || extractAddress(cleanText);
+  const designation = findResumeValue(cleanText, ['current designation', 'designation', 'professional title', 'job title', 'job role', 'current position', 'position', 'current role', 'role'])
+    || (roleLine ? extractDesignation(roleLine) : '')
+    || designationFromResume
+    || fileDesignationFallback;
 
   return {
     firstName: nameParts[0] || '',
@@ -281,8 +381,8 @@ function parseResumeDetails(text, fileName = '') {
     email,
     phone,
     dateOfBirth: findResumeValue(cleanText, ['date of birth', 'dob']),
-    designation: findResumeValue(cleanText, ['designation', 'job title', 'role']) || designationFromResume || fileDesignationFallback,
-    address: findResumeValue(cleanText, ['address', 'location']) || extractAddress(cleanText),
+    designation,
+    address,
     yearsOfExperience: experience,
     higherQualification: extractQualification(cleanText),
     rawText: cleanText.slice(0, 2000)
@@ -488,6 +588,51 @@ app.get('/api/candidates', async (req, res) => {
     res.json(result.recordset);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/candidates/:id/resume', async (req, res) => {
+  const candidateId = Number(req.params.id);
+  if (!Number.isInteger(candidateId) || candidateId <= 0) {
+    return res.status(400).send('Invalid candidate id.');
+  }
+
+  try {
+    if (!dbReady) {
+      return res.status(503).send('Database is not connected.');
+    }
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, candidateId);
+    const result = await request.query(`
+      SELECT ResumeFileName, ResumeContent, ResumeContentType
+      FROM Candidates
+      WHERE Id = @id
+    `);
+    const resume = result.recordset[0];
+    if (!resume || !resume.ResumeContent) {
+      return res.status(404).send('Resume not found for this candidate.');
+    }
+
+    const supportedContentTypes = new Set([
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'text/plain'
+    ]);
+    const contentType = supportedContentTypes.has(resume.ResumeContentType)
+      ? resume.ResumeContentType
+      : 'application/octet-stream';
+    const fileName = encodeURIComponent(resume.ResumeFileName || `candidate-${candidateId}-resume`)
+      .replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${fileName}`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(resume.ResumeContent);
+  } catch (error) {
+    console.error('Error opening candidate resume:', error);
+    res.status(500).send('Resume could not be opened.');
   }
 });
 
@@ -791,27 +936,134 @@ app.post('/api/twilio/voice/answer', async (req, res) => {
   res.type('text/xml').send(response.toString());
 });
 
+app.get('/api/interviewers', async (req, res) => {
+  try {
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
+    const result = await sql.query('SELECT Id, Name, Email, Phone FROM Interviewers ORDER BY Name');
+    res.json(result.recordset);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/interviews', async (req, res) => {
+  try {
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
+    const result = await sql.query(`
+      SELECT ir.Id, ir.Status, ir.RequestedAt, ir.ConfirmedAt,
+             c.Id AS CandidateId, c.FirstName, c.LastName, c.Email AS CandidateEmail,
+             i.Id AS InterviewerId, i.Name AS InterviewerName, i.Email AS InterviewerEmail,
+             s.SlotDate, s.DurationMinutes, s.MeetingLink
+      FROM InterviewRequests ir
+      JOIN Candidates c ON c.Id = ir.CandidateId
+      JOIN Interviewers i ON i.Id = ir.InterviewerId
+      JOIN InterviewSlots s ON s.Id = ir.SlotId
+      ORDER BY s.SlotDate DESC
+    `);
+    res.json(result.recordset);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.post('/api/interviews/schedule', async (req, res) => {
-  const { candidateId, interviewerId, slotId } = req.body;
+  const { candidateId, interviewerId, date, time, durationMinutes = 30, meetingLink = '' } = req.body;
+
+  if (!candidateId || !interviewerId || !date || !time) {
+    return res.status(400).json({ message: 'Candidate, interviewer, date, and time are required.' });
+  }
+
+  const slotDate = new Date(`${date}T${time}:00`);
+  if (Number.isNaN(slotDate.getTime())) {
+    return res.status(400).json({ message: 'A valid interview date and time is required.' });
+  }
+  if (slotDate <= new Date()) {
+    return res.status(400).json({ message: 'Interview date and time must be in the future.' });
+  }
 
   try {
-    if (!dbReady) {
-      return res.status(503).json({ message: 'Database is not connected' });
-    }
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
 
     const request = new sql.Request();
-    request.input('candidateId', sql.Int, candidateId);
-    request.input('interviewerId', sql.Int, interviewerId);
-    request.input('slotId', sql.Int, slotId);
+    request.input('candidateId', sql.Int, Number(candidateId));
+    request.input('interviewerId', sql.Int, Number(interviewerId));
+    request.input('slotDate', sql.DateTime, slotDate);
+    request.input('durationMinutes', sql.Int, Number(durationMinutes) || 30);
+    request.input('meetingLink', sql.NVarChar(500), meetingLink.trim() || null);
 
-    const result = await request.query(`
-      INSERT INTO InterviewRequests (CandidateId, InterviewerId, SlotId, Status)
-      VALUES (@candidateId, @interviewerId, @slotId, 'Pending')
+    const slotResult = await request.query(`
+      INSERT INTO InterviewSlots (InterviewerId, SlotDate, DurationMinutes, Status, MeetingLink)
+      OUTPUT INSERTED.Id
+      VALUES (@interviewerId, @slotDate, @durationMinutes, 'Booked', @meetingLink)
     `);
+    const slotId = slotResult.recordset[0].Id;
+
+    const interviewRequest = new sql.Request();
+    interviewRequest.input('candidateId', sql.Int, Number(candidateId));
+    interviewRequest.input('interviewerId', sql.Int, Number(interviewerId));
+    interviewRequest.input('slotId', sql.Int, slotId);
+    await interviewRequest.query(`
+      INSERT INTO InterviewRequests (CandidateId, InterviewerId, SlotId, Status, ConfirmedAt)
+      VALUES (@candidateId, @interviewerId, @slotId, 'Confirmed', GETDATE())
+    `);
+    await updateCandidateStatusById(Number(candidateId), 'Interview scheduled');
+
+    const detailsRequest = new sql.Request();
+    detailsRequest.input('candidateId', sql.Int, Number(candidateId));
+    detailsRequest.input('interviewerId', sql.Int, Number(interviewerId));
+    const details = await detailsRequest.query(`
+      SELECT
+        (SELECT FirstName + ' ' + LastName FROM Candidates WHERE Id = @candidateId) AS CandidateName,
+        (SELECT Email FROM Candidates WHERE Id = @candidateId) AS CandidateEmail,
+        (SELECT Name FROM Interviewers WHERE Id = @interviewerId) AS InterviewerName,
+        (SELECT Email FROM Interviewers WHERE Id = @interviewerId) AS InterviewerEmail
+    `);
+    const people = details.recordset[0];
+    const formattedDate = slotDate.toLocaleString(undefined, {
+      dateStyle: 'full',
+      timeStyle: 'short'
+    });
+
+    let mailSent = false;
+    let mailMessage = '';
+    if (!mailer) {
+      mailMessage = 'Interview scheduled, but email was not sent because SMTP is not configured.';
+    } else if (!people.CandidateEmail || !people.InterviewerEmail) {
+      mailMessage = 'Interview scheduled, but email was not sent because a candidate or interviewer email address is missing.';
+    } else {
+      const meeting = meetingLink.trim() ? `<p><strong>Meeting link:</strong> <a href="${meetingLink.trim()}">${meetingLink.trim()}</a></p>` : '';
+      const subject = `Interview scheduled: ${people.CandidateName}`;
+      const content = `
+        <p>Hello,</p>
+        <p>An interview has been scheduled.</p>
+        <p><strong>Candidate:</strong> ${people.CandidateName}<br>
+        <strong>Interviewer:</strong> ${people.InterviewerName}<br>
+        <strong>Date and time:</strong> ${formattedDate}<br>
+        <strong>Duration:</strong> ${Number(durationMinutes) || 30} minutes</p>
+        ${meeting}
+        <p>Regards,<br>${companyName}</p>
+      `;
+      try {
+        await mailer.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+          to: [people.CandidateEmail, people.InterviewerEmail].join(','),
+          subject,
+          html: content
+        });
+        mailSent = true;
+      } catch (mailError) {
+        console.error('Interview scheduled, but notification email delivery failed.', {
+          code: mailError.code,
+          responseCode: mailError.responseCode
+        });
+        mailMessage = 'Interview scheduled, but email could not be sent. Check SMTP credentials. For Gmail, use a Google App Password and restart the API.';
+      }
+    }
 
     res.status(201).json({
-      message: 'Interview scheduled',
-      affectedRows: result.rowsAffected[0]
+      message: mailSent ? 'Interview scheduled and emails sent.' : mailMessage,
+      mailSent,
+      interviewRequestId: slotId
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
