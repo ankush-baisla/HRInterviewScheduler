@@ -6,10 +6,13 @@ const API_URL = 'http://localhost:5000/api';
 const candidateStatusGroups = [
   { label: 'New candidates', statuses: ['new'], color: 'new', hex: '#4389f5' },
   { label: 'Scheduled interviews', statuses: ['interview scheduled', 'scheduled interview', 'scheduled'], color: 'scheduled', hex: '#20b981' },
+  { label: 'Past interview outcome', statuses: ['interview completed', 'interview missed', 'interview no-show', 'interview cancelled', 'interview rescheduled'], color: 'completed', hex: '#06b6d4' },
   { label: 'In progress', statuses: ['contacted', 'call in progress', 'available date requested', 'available date received', 'in progress'], color: 'progress', hex: '#f59e0b' },
   { label: 'Rejected / not matching', statuses: ['rejected', 'not matching requirement', 'not matching requirements', 'not a fit'], color: 'rejected', hex: '#ef6767' },
   { label: 'Call not picked up', statuses: ['call not answered', 'no response', 'not picked up', 'call not picked'], color: 'unanswered', hex: '#8b5cf6' }
 ];
+
+const pastInterviewStatusOptions = ['Confirmed', 'Completed', 'Missed', 'No Show', 'Cancelled', 'Rescheduled'];
 
 const experienceRanges = [
   { key: 'under-2', label: 'Under 2 years', min: 0, max: 2, color: '#4389f5' },
@@ -40,6 +43,19 @@ const formatDateForInput = (date) => {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+const getTimeBasedGreeting = (date = new Date()) => {
+  const hour = date.getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+};
+
+const getLocalDateKey = (dateValue) => {
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return '';
+  return formatDateForInput(date);
 };
 
 const getQuickInterviewDates = () => {
@@ -469,6 +485,12 @@ function App() {
   const [interviewList, setInterviewList] = useState([]);
   const [isLoadingInterviews, setIsLoadingInterviews] = useState(false);
   const [isSchedulingInterview, setIsSchedulingInterview] = useState(false);
+  const [todayInterviews, setTodayInterviews] = useState([]);
+  const [isDailyReminderOpen, setIsDailyReminderOpen] = useState(false);
+  const [pastInterviewEdits, setPastInterviewEdits] = useState({});
+  const [editingPastInterviewId, setEditingPastInterviewId] = useState(null);
+  const [savingPastInterviewId, setSavingPastInterviewId] = useState(null);
+  const [pastInterviewSaveStatus, setPastInterviewSaveStatus] = useState({ type: 'info', message: '' });
   const speechRecognitionRef = useRef(null);
   const [scheduleForm, setScheduleForm] = useState({
     candidateId: '',
@@ -514,6 +536,11 @@ function App() {
     setSelectedStatus(null);
     setSelectedMonth(null);
     setSelectedExperience(null);
+    setTodayInterviews([]);
+    setIsDailyReminderOpen(false);
+    setPastInterviewEdits({});
+    setEditingPastInterviewId(null);
+    setPastInterviewSaveStatus({ type: 'info', message: '' });
     setScheduleForm({ candidateId: '', interviewerId: '', date: '', time: '', durationMinutes: 30, meetingLink: '' });
   };
 
@@ -529,7 +556,7 @@ function App() {
     }
   };
 
-  const loadInterviewData = async () => {
+  const loadInterviewData = async ({ showTodayReminder = false } = {}) => {
     setIsLoadingInterviews(true);
     try {
       const [interviewersResponse, interviewsResponse] = await Promise.all([
@@ -538,6 +565,20 @@ function App() {
       ]);
       setInterviewers(interviewersResponse.data);
       setInterviewList(interviewsResponse.data);
+      setPastInterviewEdits(Object.fromEntries(interviewsResponse.data.map((interview) => [
+        interview.Id,
+        {
+          status: interview.Status,
+          remarks: interview.Remarks || ''
+        }
+      ])));
+      setEditingPastInterviewId(null);
+      const todayKey = getLocalDateKey(new Date());
+      const scheduledToday = interviewsResponse.data.filter(
+        (interview) => getLocalDateKey(interview.SlotDate) === todayKey
+      );
+      setTodayInterviews(scheduledToday);
+      if (showTodayReminder) setIsDailyReminderOpen(true);
     } catch (error) {
       console.error('Error loading interview data:', error);
     } finally {
@@ -577,15 +618,24 @@ function App() {
 
     setActiveTab(tabId);
     if (tabId === 'candidates' || tabId === 'resumes') loadCandidates();
-    if (tabId === 'interviews') loadInterviewData();
+    if (tabId === 'interviews' || tabId === 'past-interviews') loadInterviewData();
+    if (tabId === 'overview') loadInterviewData().then(loadCandidates);
   };
 
   useEffect(() => {
     if (user) {
-      loadCandidates();
-      loadInterviewData();
+      loadInterviewData({ showTodayReminder: true }).then(loadCandidates);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!isDailyReminderOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setIsDailyReminderOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [isDailyReminderOpen]);
 
   const handleChange = (event) => {
     setForm({
@@ -821,6 +871,77 @@ function App() {
     }
   };
 
+  const handlePastInterviewEditChange = (interviewId, field, value) => {
+    setPastInterviewEdits((current) => ({
+      ...current,
+      [interviewId]: {
+        ...current[interviewId],
+        [field]: value
+      }
+    }));
+  };
+
+  const startEditingPastInterview = (interview) => {
+    setPastInterviewEdits((current) => ({
+      ...current,
+      [interview.Id]: {
+        status: interview.Status,
+        remarks: interview.Remarks || ''
+      }
+    }));
+    setEditingPastInterviewId(interview.Id);
+    setPastInterviewSaveStatus({ type: 'info', message: '' });
+  };
+
+  const cancelEditingPastInterview = (interview) => {
+    setPastInterviewEdits((current) => ({
+      ...current,
+      [interview.Id]: {
+        status: interview.Status,
+        remarks: interview.Remarks || ''
+      }
+    }));
+    setEditingPastInterviewId(null);
+    setPastInterviewSaveStatus({ type: 'info', message: '' });
+  };
+
+  const handleSavePastInterview = async (interviewId) => {
+    const changes = pastInterviewEdits[interviewId];
+    if (!changes) return;
+
+    setSavingPastInterviewId(interviewId);
+    setPastInterviewSaveStatus({ type: 'info', message: '' });
+    try {
+      const response = await axios.put(`${API_URL}/interviews/${interviewId}`, changes);
+      setInterviewList((current) => current.map((interview) => (
+        interview.Id === interviewId
+          ? { ...interview, ...response.data.interview }
+          : interview
+      )));
+      setCandidates((current) => current.map((candidate) => (
+        candidate.Id === response.data.interview.CandidateId
+          ? { ...candidate, Status: response.data.candidateStatus }
+          : candidate
+      )));
+      setPastInterviewEdits((current) => ({
+        ...current,
+        [interviewId]: {
+          status: response.data.interview.Status,
+          remarks: response.data.interview.Remarks || ''
+        }
+      }));
+      setEditingPastInterviewId(null);
+      setPastInterviewSaveStatus({ type: 'success', message: 'Past interview updated.' });
+    } catch (error) {
+      setPastInterviewSaveStatus({
+        type: 'error',
+        message: error.response?.data?.message || 'Past interview could not be updated.'
+      });
+    } finally {
+      setSavingPastInterviewId(null);
+    }
+  };
+
   const startEditing = (candidate) => {
     setEditingCandidateId(candidate.Id);
     setForm({
@@ -873,7 +994,7 @@ function App() {
     'Are you comfortable relocating if the position requires it?',
     'What is your current CTC?',
     'What are your expected salary expectations?',
-    'We would like to schedule your interview for tomorrow at 11 AM. Would you be comfortable with that time?'
+    'Which date and time would you be available for the interview?'
   ];
 
   const updateCandidateStatus = async (candidate, nextStatus) => {
@@ -895,6 +1016,7 @@ function App() {
   };
 
   const filteredCandidates = candidates.filter((candidate) => {
+    const isInterviewCompleted = (candidate.Status || '').trim().toLowerCase() === 'interview completed';
     const searchableText = [
       candidate.FirstName,
       candidate.LastName,
@@ -907,7 +1029,7 @@ function App() {
     const matchesStatus = !selectedStatus || isCandidateInStatusGroup(candidate, selectedStatus);
     const matchesMonth = !selectedMonth || getCandidateMonthKey(candidate.CreatedAt) === selectedMonth;
     const matchesExperience = !selectedExperience || getExperienceRangeKey(candidate.YearsOfExperience) === selectedExperience;
-    return matchesSearch && matchesStatus && matchesMonth && matchesExperience;
+    return !isInterviewCompleted && matchesSearch && matchesStatus && matchesMonth && matchesExperience;
   });
   const filteredResumeCandidates = candidates.filter((candidate) => {
     const searchableText = [
@@ -983,12 +1105,29 @@ function App() {
   }));
   const maxExperienceCount = Math.max(1, ...candidateExperienceCounts.map((range) => range.count));
   const totalCandidates = candidates.length;
-  const scheduledInterviews = candidateStatusCounts.find((group) => group.color === 'scheduled')?.count || 0;
+  const todayDateKey = getLocalDateKey(new Date());
+  const scheduledInterviewList = interviewList.filter(
+    (interview) => (
+      getLocalDateKey(interview.SlotDate) >= todayDateKey
+      && ['confirmed', 'scheduled'].includes(String(interview.Status || '').trim().toLowerCase())
+    )
+  );
+  const pastInterviews = interviewList.filter(
+    (interview) => getLocalDateKey(interview.SlotDate) < todayDateKey
+  );
+  const scheduledInterviews = new Set(
+    scheduledInterviewList.map((interview) => interview.CandidateId)
+  ).size;
+  const canEditPastInterviews = ['hr', 'admin'].includes(String(user?.role || '').trim().toLowerCase());
   const activeStatusGroup = selectedStatus === 'other'
     ? 'Other statuses'
     : candidateStatusGroups.find((group) => group.color === selectedStatus)?.label;
   const activeExperienceGroup = experienceRanges.find((range) => range.key === selectedExperience)?.label;
   const handleStatusChartClick = (color) => {
+    if (color === 'completed') {
+      switchTab('past-interviews');
+      return;
+    }
     setSelectedStatus(color);
     setSelectedMonth(null);
     setSelectedExperience(null);
@@ -1081,15 +1220,24 @@ function App() {
 
     if (questionIndex === 0 && !/yes|sure|okay|fine|good/i.test(answer)) {
       await updateCandidateStatus(candidate, 'Available date requested');
-      setVoiceMessages((messages) => [...messages, { speaker: 'HR Assistant', text: 'No problem. What would be a convenient time for you?' }]);
-      speak('No problem. What would be a convenient time for you?', () => listenForAnswer(candidate, -1));
+      setVoiceMessages((messages) => [...messages, { speaker: 'HR Assistant', text: 'No problem. Please tell me the date and time when you would be available.' }]);
+      speak('No problem. Please tell me the date and time when you would be available.', () => listenForAnswer(candidate, -1));
       setVoiceQuestionIndex(-1);
       return;
     }
 
     if (questionIndex === -1) {
-      await updateCandidateStatus(candidate, 'Available date received');
-      const callbackMessage = `Thank you. I have noted ${transcript} as your convenient time. HR will follow up with the interview details.`;
+      let callbackMessage = `Thank you. I have noted ${transcript} as your availability. HR will follow up with the interview details.`;
+      try {
+        const response = await axios.post(`${API_URL}/candidates/${candidate.Id}/availability`, { transcript });
+        await updateCandidateStatus(candidate, 'Available date received');
+        callbackMessage = response.data.formattedDate
+          ? `Thank you. I have noted your availability as ${response.data.formattedDate}. HR will follow up with the interview details.`
+          : `Thank you. I have noted ${transcript} as your availability. HR will follow up with the interview details.`;
+      } catch (error) {
+        await updateCandidateStatus(candidate, 'Available date received');
+        console.error('Error saving candidate availability:', error);
+      }
       setVoiceMessages((messages) => [...messages, { speaker: 'HR Assistant', text: callbackMessage }]);
       speak(callbackMessage);
       setIsInterviewActive(false);
@@ -1097,11 +1245,17 @@ function App() {
     }
 
     if (questionIndex === voiceQuestions.length - 1) {
-      const scheduled = /yes|sure|okay|works|comfortable/i.test(answer);
-      await updateCandidateStatus(candidate, scheduled ? 'Interview scheduled' : 'Available date requested');
-      const closingMessage = scheduled
-        ? 'Great. Your interview has been scheduled for tomorrow at 11 AM. You will receive the interview details shortly. Thank you.'
-        : 'Thank you. HR will follow up with the next available interview time.';
+      let closingMessage = `Thank you. I have noted ${transcript} as your availability. HR will follow up with the interview details.`;
+      try {
+        const response = await axios.post(`${API_URL}/candidates/${candidate.Id}/availability`, { transcript });
+        await updateCandidateStatus(candidate, 'Available date received');
+        closingMessage = response.data.formattedDate
+          ? `Thank you. I have noted your availability as ${response.data.formattedDate}. HR will follow up with the interview details.`
+          : `Thank you. I have noted ${transcript} as your availability. HR will follow up with the interview details.`;
+      } catch (error) {
+        await updateCandidateStatus(candidate, 'Available date received');
+        console.error('Error saving candidate availability:', error);
+      }
       setVoiceMessages((messages) => [...messages, { speaker: 'HR Assistant', text: closingMessage }]);
       speak(closingMessage);
       setIsInterviewActive(false);
@@ -1325,6 +1479,7 @@ function App() {
           { id: 'add-candidate', label: 'Add Candidate' },
           { id: 'voice-assistant', label: 'Voice Assistant' },
           { id: 'interviews', label: 'Interviews' },
+          { id: 'past-interviews', label: 'Past Interviews' },
           { id: 'candidates', label: 'Candidate List' },
           { id: 'resumes', label: 'Resumes' }
         ].map((tab) => (
@@ -1374,7 +1529,9 @@ function App() {
                     className="analytics-legend-item analytics-chart-button"
                     key={group.color}
                     onClick={() => handleStatusChartClick(group.color)}
-                    aria-label={`Show ${group.count} ${group.label.toLowerCase()} in candidate list`}
+                    aria-label={group.color === 'completed'
+                      ? `Show ${group.count} ${group.label.toLowerCase()}`
+                      : `Show ${group.count} ${group.label.toLowerCase()} in candidate list`}
                   >
                     <span style={{ backgroundColor: group.hex }} />
                     <span>{group.label}</span>
@@ -1486,7 +1643,9 @@ function App() {
                   className="analytics-status-bar-column analytics-chart-button"
                   key={group.color}
                   onClick={() => handleStatusChartClick(group.color)}
-                  aria-label={`Show ${group.count} ${group.label.toLowerCase()} in candidate list`}
+                  aria-label={group.color === 'completed'
+                    ? `Show ${group.count} ${group.label.toLowerCase()}`
+                    : `Show ${group.count} ${group.label.toLowerCase()} in candidate list`}
                 >
                   <strong>{group.count}</strong>
                   <div className="analytics-status-bar-track">
@@ -1762,7 +1921,7 @@ function App() {
                 {isLoadingInterviews && (
                   <tr><td colSpan="6" className="empty-state">Loading scheduled interviews...</td></tr>
                 )}
-                {!isLoadingInterviews && interviewList.map((interview) => (
+                {!isLoadingInterviews && scheduledInterviewList.map((interview) => (
                   <tr key={interview.Id}>
                     <td>{interview.FirstName} {interview.LastName}<small className="table-subtext">{interview.CandidateEmail || 'No email'}</small></td>
                     <td>{interview.InterviewerName}<small className="table-subtext">{interview.InterviewerEmail}</small></td>
@@ -1772,12 +1931,130 @@ function App() {
                     <td>{interview.MeetingLink ? <a className="resume-open-button" href={interview.MeetingLink} target="_blank" rel="noopener noreferrer">Join meeting</a> : 'Not provided'}</td>
                   </tr>
                 ))}
-                {!isLoadingInterviews && !interviewList.length && (
-                  <tr><td colSpan="6" className="empty-state">No interviews scheduled yet.</td></tr>
+                {!isLoadingInterviews && !scheduledInterviewList.length && (
+                  <tr><td colSpan="6" className="empty-state">No upcoming or today interviews are scheduled.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
+        </div>
+
+      </section>
+      )}
+
+      {activeTab === 'past-interviews' && (
+      <section className="card table-card past-interviews-card" id="panel-past-interviews" role="tabpanel" aria-labelledby="tab-past-interviews">
+        <div className="table-heading">
+          <div>
+            <p className="eyebrow">Interview history</p>
+            <h2>Past Interviews</h2>
+          </div>
+        </div>
+        {pastInterviewSaveStatus.message && (
+          <p className={`status-message ${pastInterviewSaveStatus.type}`} role="status">
+            {pastInterviewSaveStatus.message}
+          </p>
+        )}
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Candidate</th>
+                <th>Interviewer</th>
+                <th>Date & time</th>
+                <th>Duration</th>
+                <th>Status</th>
+                <th>Remarks</th>
+                {canEditPastInterviews && <th>Actions</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {isLoadingInterviews && (
+                <tr><td colSpan={canEditPastInterviews ? '7' : '6'} className="empty-state">Loading interview history...</td></tr>
+              )}
+              {!isLoadingInterviews && pastInterviews.map((interview) => {
+                const edit = pastInterviewEdits[interview.Id] || {
+                  status: interview.Status,
+                  remarks: interview.Remarks || ''
+                };
+                const isEditing = canEditPastInterviews && editingPastInterviewId === interview.Id;
+                return (
+                  <tr key={interview.Id}>
+                    <td>{interview.FirstName} {interview.LastName}<small className="table-subtext">{interview.CandidateEmail || 'No email'}</small></td>
+                    <td>{interview.InterviewerName}<small className="table-subtext">{interview.InterviewerEmail}</small></td>
+                    <td>{new Date(interview.SlotDate).toLocaleString()}</td>
+                    <td>{interview.DurationMinutes} min</td>
+                    <td>
+                      {isEditing ? (
+                        <select
+                          className="past-interview-edit-input"
+                          aria-label={`Status for ${interview.FirstName} ${interview.LastName}`}
+                          value={edit.status}
+                          onChange={(event) => handlePastInterviewEditChange(interview.Id, 'status', event.target.value)}
+                        >
+                          {!pastInterviewStatusOptions.includes(edit.status) && (
+                            <option value={edit.status}>{edit.status}</option>
+                          )}
+                          {pastInterviewStatusOptions.map((option) => (
+                            <option key={option} value={option}>{option}</option>
+                          ))}
+                        </select>
+                      ) : <span className="interview-status">{interview.Status}</span>}
+                    </td>
+                    <td>
+                      {isEditing ? (
+                        <textarea
+                          className="past-interview-edit-input"
+                          aria-label={`Remarks for ${interview.FirstName} ${interview.LastName}`}
+                          value={edit.remarks}
+                          maxLength="500"
+                          rows="2"
+                          onChange={(event) => handlePastInterviewEditChange(interview.Id, 'remarks', event.target.value)}
+                        />
+                      ) : (interview.Remarks || 'No remarks recorded.')}
+                    </td>
+                    {canEditPastInterviews && (
+                      <td>
+                        <div className="past-interview-actions">
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                className="past-interview-save"
+                                disabled={savingPastInterviewId === interview.Id}
+                                onClick={() => handleSavePastInterview(interview.Id)}
+                              >
+                                {savingPastInterviewId === interview.Id ? 'Saving...' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                className="past-interview-cancel"
+                                disabled={savingPastInterviewId === interview.Id}
+                                onClick={() => cancelEditingPastInterview(interview)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="past-interview-edit"
+                              onClick={() => startEditingPastInterview(interview)}
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+              {!isLoadingInterviews && !pastInterviews.length && (
+                <tr><td colSpan={canEditPastInterviews ? '7' : '6'} className="empty-state">No past interviews yet.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
       )}
@@ -1927,6 +2204,99 @@ function App() {
       )}
       </div>
       </div>
+      {isDailyReminderOpen && (
+        <div className="daily-reminder-overlay">
+          <section
+            className="daily-reminder"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="daily-reminder-title"
+            aria-describedby="daily-reminder-description"
+          >
+            <header className="daily-reminder-header">
+              <button
+                type="button"
+                className="daily-reminder-close"
+                aria-label="Close today's interview reminder"
+                onClick={() => setIsDailyReminderOpen(false)}
+              >
+                ×
+              </button>
+              <div>
+                <p className="daily-reminder-date">
+                  {new Date().toLocaleDateString(undefined, {
+                    weekday: 'long',
+                    month: 'long',
+                    day: 'numeric'
+                  })}
+                </p>
+                <h2 id="daily-reminder-title">{getTimeBasedGreeting()}, {user.name.split(' ')[0]} 👋</h2>
+                <p id="daily-reminder-description">
+                  {todayInterviews.length
+                    ? `You have ${todayInterviews.length} interview${todayInterviews.length === 1 ? '' : 's'} scheduled for today.`
+                    : 'There are no interviews scheduled for today.'}
+                </p>
+              </div>
+              <div className="daily-reminder-illustration" aria-hidden="true">✓</div>
+            </header>
+
+            <div className="daily-reminder-content">
+              <div className="daily-reminder-list-heading">
+                <h3>Today's interview schedule</h3>
+                <span>{todayInterviews.length} {todayInterviews.length === 1 ? 'interview' : 'interviews'}</span>
+              </div>
+              <ul className="daily-reminder-list">
+                {todayInterviews.map((interview) => (
+                  <li className="daily-reminder-item" key={interview.Id}>
+                    <div className="daily-reminder-time">
+                      {new Date(interview.SlotDate).toLocaleTimeString(undefined, {
+                        hour: 'numeric',
+                        minute: '2-digit'
+                      })}
+                    </div>
+                    <div className="daily-reminder-details">
+                      <strong>{interview.FirstName} {interview.LastName}</strong>
+                      <span>{interview.InterviewerName} · {interview.DurationMinutes} min</span>
+                    </div>
+                    {interview.MeetingLink && (
+                      <a
+                        className="daily-reminder-meeting"
+                        href={interview.MeetingLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Join
+                      </a>
+                    )}
+                  </li>
+                ))}
+                {!todayInterviews.length && (
+                  <li className="daily-reminder-empty">No interviews are scheduled for today.</li>
+                )}
+              </ul>
+              <div className="daily-reminder-actions">
+                <button
+                  type="button"
+                  className="daily-reminder-dismiss"
+                  onClick={() => setIsDailyReminderOpen(false)}
+                >
+                  Got it
+                </button>
+                <button
+                  type="button"
+                  className="daily-reminder-view"
+                  onClick={() => {
+                    setIsDailyReminderOpen(false);
+                    switchTab('interviews');
+                  }}
+                >
+                  View interview schedule <span aria-hidden="true">→</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

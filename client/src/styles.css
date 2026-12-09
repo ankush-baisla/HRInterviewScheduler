@@ -1587,6 +1587,75 @@ button[type='submit'],
   grid-template-columns: minmax(300px, 0.75fr) minmax(520px, 1.25fr);
 }
 
+.past-interviews-card {
+  grid-column: 1 / -1;
+}
+
+.past-interview-edit-input {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 8px;
+  color: #e5eefb;
+  font: inherit;
+  min-width: 150px;
+  padding: 8px 10px;
+  width: 100%;
+}
+
+.past-interview-edit-input:focus {
+  border-color: #60a5fa;
+  outline: 2px solid rgba(96, 165, 250, 0.2);
+}
+
+.past-interview-save,
+.past-interview-edit,
+.past-interview-cancel {
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 9px 13px;
+  white-space: nowrap;
+}
+
+.past-interview-save {
+  background: #2563eb;
+  color: #fff;
+}
+
+.past-interview-edit {
+  background: rgba(37, 99, 235, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #bfdbfe;
+}
+
+.past-interview-cancel {
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+}
+
+.past-interview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.past-interview-edit:hover {
+  background: rgba(37, 99, 235, 0.3);
+}
+
+.past-interview-cancel:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.past-interview-save:hover {
+  background: #1d4ed8;
+}
+
+.past-interview-save:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .interview-schedule-card,
 .interviews-layout .table-card {
   min-width: 0;
@@ -2305,5 +2374,282 @@ th {
 
   .user-menu div {
     text-align: left;
+  }
+}
+
+.daily-reminder-overlay {
+  align-items: center;
+  backdrop-filter: blur(5px);
+  background: rgba(8, 15, 27, 0.68);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 20px;
+  position: fixed;
+  z-index: 50;
+}
+
+.daily-reminder {
+  background: #fff;
+  border-radius: 20px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
+  color: #172033;
+  max-height: min(760px, calc(100dvh - 40px));
+  max-width: 760px;
+  overflow: auto;
+  width: 100%;
+}
+
+.daily-reminder-header {
+  align-items: center;
+  background: linear-gradient(115deg, #07932e, #00591e);
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  min-height: 172px;
+  overflow: hidden;
+  padding: 32px 38px;
+  position: relative;
+}
+
+.daily-reminder-header::after {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 50%;
+  content: '';
+  height: 230px;
+  position: absolute;
+  right: 75px;
+  top: 72px;
+  width: 230px;
+}
+
+.daily-reminder-header > div:first-of-type {
+  position: relative;
+  z-index: 1;
+}
+
+.daily-reminder-date {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+}
+
+.daily-reminder-header h2 {
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  margin: 0 0 4px;
+}
+
+.daily-reminder-header p:last-child {
+  color: rgba(255, 255, 255, 0.9);
+  margin: 0;
+}
+
+.daily-reminder-close {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  font-size: 27px;
+  height: 38px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  width: 38px;
+  z-index: 2;
+}
+
+.daily-reminder-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  transform: none;
+}
+
+.daily-reminder-illustration {
+  align-items: center;
+  background: #fff;
+  border-radius: 17px;
+  box-shadow: 0 10px 24px rgba(0, 45, 15, 0.2);
+  color: #07852b;
+  display: flex;
+  flex: 0 0 70px;
+  font-size: 38px;
+  font-weight: 800;
+  height: 82px;
+  justify-content: center;
+  margin-right: 36px;
+  position: relative;
+  z-index: 1;
+}
+
+.daily-reminder-content {
+  padding: 24px 28px 28px;
+}
+
+.daily-reminder-list-heading {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.daily-reminder-list-heading h3 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.daily-reminder-list-heading span {
+  background: #e8f7ec;
+  border-radius: 999px;
+  color: #087c2a;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 11px;
+}
+
+.daily-reminder-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  max-height: 330px;
+  overflow: auto;
+  padding: 0;
+}
+
+.daily-reminder-item {
+  align-items: center;
+  background: #f7f9fb;
+  border: 1px solid #e8edf1;
+  border-radius: 12px;
+  display: flex;
+  gap: 16px;
+  min-width: 0;
+  padding: 13px 15px;
+}
+
+.daily-reminder-empty {
+  background: #f7f9fb;
+  border: 1px dashed #d5dde5;
+  border-radius: 12px;
+  color: #697586;
+  padding: 22px 15px;
+  text-align: center;
+}
+
+.daily-reminder-time {
+  color: #087c2a;
+  flex: 0 0 84px;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.daily-reminder-details {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.daily-reminder-details strong {
+  color: #172033;
+  overflow-wrap: anywhere;
+}
+
+.daily-reminder-details span {
+  color: #697586;
+  font-size: 13px;
+}
+
+.daily-reminder-meeting {
+  background: #e8f7ec;
+  border-radius: 8px;
+  color: #087c2a;
+  font-size: 13px;
+  font-weight: 700;
+  margin-left: auto;
+  padding: 7px 12px;
+  text-decoration: none;
+}
+
+.daily-reminder-meeting:hover {
+  background: #d7f0df;
+}
+
+.daily-reminder-actions {
+  border-top: 1px solid #edf0f2;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 22px;
+  padding-top: 18px;
+}
+
+.daily-reminder-actions button {
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 10px 15px;
+}
+
+.daily-reminder-dismiss {
+  background: #f1f4f6;
+  color: #344054;
+}
+
+.daily-reminder-dismiss:hover {
+  background: #e6eaed;
+}
+
+.daily-reminder-view {
+  background: #07852b;
+  color: #fff;
+}
+
+.daily-reminder-view:hover {
+  background: #066d24;
+}
+
+@media (max-width: 560px) {
+  .daily-reminder-overlay {
+    padding: 12px;
+  }
+
+  .daily-reminder {
+    border-radius: 15px;
+    max-height: calc(100dvh - 24px);
+  }
+
+  .daily-reminder-header {
+    min-height: 155px;
+    padding: 36px 22px 24px;
+  }
+
+  .daily-reminder-illustration {
+    display: none;
+  }
+
+  .daily-reminder-content {
+    padding: 20px 16px;
+  }
+
+  .daily-reminder-item {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 12px;
+  }
+
+  .daily-reminder-time {
+    flex-basis: 100%;
+  }
+
+  .daily-reminder-actions {
+    flex-direction: column-reverse;
   }
 }
