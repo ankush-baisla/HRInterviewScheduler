@@ -45,6 +45,7 @@ CREATE TABLE InterviewSlots (
     SlotDate DATETIME NOT NULL,
     DurationMinutes INT NOT NULL DEFAULT 30,
     Status NVARCHAR(50) NOT NULL DEFAULT 'Available',
+    MeetingLink NVARCHAR(500) NULL,
     CONSTRAINT FK_InterviewSlots_Interviewers FOREIGN KEY (InterviewerId) REFERENCES Interviewers(Id)
 );
 

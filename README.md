@@ -27,6 +27,8 @@ Create a database named `HRVoiceAssistant` and run the SQL script from `database
 ### 3. Configure environment
 Copy `server/.env.example` to `server/.env` and update values.
 
+For Gmail, enable 2-Step Verification on the Google account, create an App Password, and use that 16-character password for `SMTP_PASSWORD` (not the normal account password). Set `SMTP_USER` to the full Gmail address, then restart the API server. If SMTP authentication fails, the interview is still saved and the app reports that the email notification was not sent.
+
 ### 4. Start the app
 
 ```bash
@@ -36,7 +38,9 @@ cd client && npm run dev
 
 ## Features
 - Candidate management
-- Interview scheduling
+- Interview assignment and scheduling
+- Email notifications to candidates and interviewers
+- Meeting date, time, duration, and link management
 - Voice assistant transcript capture
 - Dashboard overview
 - SQL Server persistence
