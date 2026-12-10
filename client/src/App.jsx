@@ -86,7 +86,7 @@ const formatDisplayDate = (dateValue) => {
   });
 };
 
-function InterviewDatePicker({ value, onChange, minDate }) {
+function InterviewDatePicker({ value, onChange, minDate, id = 'interview-date' }) {
   const [isOpen, setIsOpen] = useState(false);
   const [popoverPosition, setPopoverPosition] = useState(null);
   const triggerRef = useRef(null);
@@ -173,7 +173,7 @@ function InterviewDatePicker({ value, onChange, minDate }) {
     <div className="custom-date-picker">
       <button
         type="button"
-        id="interview-date"
+        id={id}
         ref={triggerRef}
         className={`date-picker-trigger ${isOpen ? 'open' : ''}`}
         aria-expanded={isOpen}
@@ -250,7 +250,7 @@ function InterviewDatePicker({ value, onChange, minDate }) {
             {calendarDays.map((date) => {
               const dateValue = formatDateForInput(date);
               const isOutsideMonth = date.getMonth() !== visibleMonth.getMonth();
-              const isBeforeMinimum = minimumDate && date < minimumDate;
+              const isBeforeMinimum = minDate && dateValue < minDate;
               const isSelected = dateValue === value;
 
               return (
@@ -281,85 +281,42 @@ function InterviewDatePicker({ value, onChange, minDate }) {
   );
 }
 
-function TimeWheel({ label, options, selectedIndex, onSelect, onStep }) {
-  const offsets = options.length === 2 ? [null, null, 0, 1, null] : [-2, -1, 0, 1, 2];
-  const wheelOptions = offsets.map((offset) => {
-    if (offset === null) return null;
-    const index = (selectedIndex + offset + options.length) % options.length;
-    return { value: options[index], index, offset };
-  });
-
-  return (
-    <div
-      className="time-wheel"
-      role="listbox"
-      aria-label={label}
-      tabIndex="0"
-      onWheel={(event) => {
-        event.preventDefault();
-        onStep(event.deltaY > 0 ? 1 : -1);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          onStep(event.key === 'ArrowDown' ? 1 : -1);
-        }
-      }}
-    >
-      {wheelOptions.map((option, position) => (
-        option ? (
-          <button
-            type="button"
-            role="option"
-            aria-selected={option.offset === 0}
-            className={`time-wheel-option ${option.offset === 0 ? 'selected' : ''} ${Math.abs(option.offset) === 2 ? 'faded' : ''}`}
-            key={`${label}-${option.index}-${option.offset}`}
-            onClick={() => onSelect(option.index)}
-          >
-            {option.value}
-          </button>
-        ) : <span className="time-wheel-option time-wheel-spacer" aria-hidden="true" key={`${label}-spacer-${position}`} />
-      ))}
-    </div>
-  );
-}
-
-function InterviewTimePicker({ value, onChange }) {
+function InterviewTimePicker({ value, onChange, id = 'interview-time' }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [hourIndex, setHourIndex] = useState(8);
-  const [minuteIndex, setMinuteIndex] = useState(0);
-  const [periodIndex, setPeriodIndex] = useState(0);
-  const hours = Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, '0'));
-  const minutes = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'));
-  const periods = ['AM', 'PM'];
+  const [hourValue, setHourValue] = useState('09');
+  const [minuteValue, setMinuteValue] = useState('00');
+  const [period, setPeriod] = useState('AM');
 
   const openPicker = () => {
     if (value) {
-      const [hourValue, minuteValue] = value.split(':').map(Number);
-      const selectedHour = hourValue % 12 || 12;
-      setHourIndex(selectedHour - 1);
-      setMinuteIndex(minuteValue);
-      setPeriodIndex(hourValue >= 12 ? 1 : 0);
+      const [hour24, minute] = value.split(':').map(Number);
+      setHourValue(String(hour24 % 12 || 12).padStart(2, '0'));
+      setMinuteValue(String(minute).padStart(2, '0'));
+      setPeriod(hour24 >= 12 ? 'PM' : 'AM');
     } else {
       const currentTime = new Date();
       const nextQuarter = Math.ceil(currentTime.getMinutes() / 15) * 15;
       const rounded = new Date(currentTime);
       rounded.setMinutes(nextQuarter, 0, 0);
-      setHourIndex((rounded.getHours() % 12 || 12) - 1);
-      setMinuteIndex(rounded.getMinutes());
-      setPeriodIndex(rounded.getHours() >= 12 ? 1 : 0);
+      setHourValue(String(rounded.getHours() % 12 || 12).padStart(2, '0'));
+      setMinuteValue(String(rounded.getMinutes()).padStart(2, '0'));
+      setPeriod(rounded.getHours() >= 12 ? 'PM' : 'AM');
     }
     setIsOpen(true);
   };
 
-  const adjustIndex = (current, amount, length) => (current + amount + length) % length;
-
   const saveTime = () => {
-    const twelveHour = hourIndex + 1;
-    const hour24 = (twelveHour % 12) + periodIndex * 12;
-    onChange(`${String(hour24).padStart(2, '0')}:${String(minuteIndex).padStart(2, '0')}`);
+    const hour12 = Number(hourValue);
+    const minute = Number(minuteValue);
+    if (!isValidTime) return;
+
+    const hour24 = (hour12 % 12) + (period === 'PM' ? 12 : 0);
+    onChange(`${String(hour24).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
     setIsOpen(false);
   };
+
+  const isValidTime = /^\d{1,2}$/.test(hourValue) && Number(hourValue) >= 1 && Number(hourValue) <= 12
+    && /^\d{1,2}$/.test(minuteValue) && Number(minuteValue) >= 0 && Number(minuteValue) <= 59;
 
   let displayTime = 'Select a time';
   if (value) {
@@ -371,7 +328,9 @@ function InterviewTimePicker({ value, onChange }) {
     <>
       <button
         type="button"
+        id={id}
         className="time-picker-trigger"
+        aria-label={value ? `Selected time ${displayTime}. Change time` : 'Select interview time'}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onClick={openPicker}
@@ -384,36 +343,67 @@ function InterviewTimePicker({ value, onChange }) {
           if (event.target === event.currentTarget) setIsOpen(false);
         }}>
           <section className="time-picker-dialog" role="dialog" aria-modal="true" aria-label="Select interview time">
-            <h3>Select time</h3>
-            <div className="time-wheel-area">
-              <div className="time-wheel-selection" aria-hidden="true">
+            <h3>Enter time</h3>
+            <div className="time-entry">
+              <label className="time-entry-part">
+                <span>Hour</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  autoFocus
+                  aria-label="Hour"
+                  maxLength="2"
+                  value={hourValue}
+                  onChange={(event) => setHourValue(event.target.value.replace(/\D/g, '').slice(0, 2))}
+                  onBlur={() => {
+                    const hour = Number(hourValue);
+                    if (hourValue && hour >= 1 && hour <= 12) setHourValue(String(hour).padStart(2, '0'));
+                  }}
+                />
+              </label>
+              <span className="time-entry-colon" aria-hidden="true">:</span>
+              <label className="time-entry-part">
+                <span>Minute</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label="Minute"
+                  maxLength="2"
+                  value={minuteValue}
+                  onChange={(event) => setMinuteValue(event.target.value.replace(/\D/g, '').slice(0, 2))}
+                  onBlur={() => {
+                    const minute = Number(minuteValue);
+                    if (minuteValue && minute >= 0 && minute <= 59) setMinuteValue(String(minute).padStart(2, '0'));
+                  }}
+                />
+              </label>
+              <div className="time-period-toggle" role="group" aria-label="AM or PM">
+                {['AM', 'PM'].map((option) => (
+                  <button
+                    type="button"
+                    key={option}
+                    className={period === option ? 'selected' : ''}
+                    aria-pressed={period === option}
+                    onClick={() => setPeriod(option)}
+                  >
+                    {option}
+                  </button>
+                ))}
               </div>
-              <TimeWheel
-                label="Hour"
-                options={hours}
-                selectedIndex={hourIndex}
-                onSelect={setHourIndex}
-                onStep={(amount) => setHourIndex((current) => adjustIndex(current, amount, hours.length))}
-              />
-              <span className="time-wheel-colon" aria-hidden="true">:</span>
-              <TimeWheel
-                label="Minute"
-                options={minutes}
-                selectedIndex={minuteIndex}
-                onSelect={setMinuteIndex}
-                onStep={(amount) => setMinuteIndex((current) => adjustIndex(current, amount, minutes.length))}
-              />
-              <TimeWheel
-                label="AM or PM"
-                options={periods}
-                selectedIndex={periodIndex}
-                onSelect={setPeriodIndex}
-                onStep={(amount) => setPeriodIndex((current) => adjustIndex(current, amount, periods.length))}
-              />
             </div>
             <div className="time-picker-actions">
+              <span className="time-picker-clock" aria-hidden="true">◷</span>
               <button type="button" className="time-picker-cancel" onClick={() => setIsOpen(false)}>Cancel</button>
-              <button type="button" className="time-picker-save" onClick={saveTime}>Save</button>
+              <button
+                type="button"
+                className="time-picker-save"
+                disabled={!isValidTime}
+                onClick={saveTime}
+              >
+                OK
+              </button>
             </div>
           </section>
         </div>
@@ -487,6 +477,12 @@ function App() {
   const [isSchedulingInterview, setIsSchedulingInterview] = useState(false);
   const [todayInterviews, setTodayInterviews] = useState([]);
   const [isDailyReminderOpen, setIsDailyReminderOpen] = useState(false);
+  const [upcomingInterviewAlert, setUpcomingInterviewAlert] = useState(null);
+  const firedInterviewReminderIdsRef = useRef(new Set());
+  const [scheduledInterviewEdits, setScheduledInterviewEdits] = useState({});
+  const [editingScheduledInterviewId, setEditingScheduledInterviewId] = useState(null);
+  const [savingScheduledInterviewId, setSavingScheduledInterviewId] = useState(null);
+  const [scheduledInterviewSaveStatus, setScheduledInterviewSaveStatus] = useState({ type: 'info', message: '' });
   const [pastInterviewEdits, setPastInterviewEdits] = useState({});
   const [editingPastInterviewId, setEditingPastInterviewId] = useState(null);
   const [savingPastInterviewId, setSavingPastInterviewId] = useState(null);
@@ -538,6 +534,12 @@ function App() {
     setSelectedExperience(null);
     setTodayInterviews([]);
     setIsDailyReminderOpen(false);
+    setUpcomingInterviewAlert(null);
+    firedInterviewReminderIdsRef.current.clear();
+    setScheduledInterviewEdits({});
+    setEditingScheduledInterviewId(null);
+    setSavingScheduledInterviewId(null);
+    setScheduledInterviewSaveStatus({ type: 'info', message: '' });
     setPastInterviewEdits({});
     setEditingPastInterviewId(null);
     setPastInterviewSaveStatus({ type: 'info', message: '' });
@@ -606,6 +608,9 @@ function App() {
       setEditingCandidateId(null);
     }
     setStatus({ type: 'info', message: '' });
+    setScheduledInterviewEdits({});
+    setEditingScheduledInterviewId(null);
+    setScheduledInterviewSaveStatus({ type: 'info', message: '' });
     setScheduleForm({ candidateId: '', interviewerId: '', date: '', time: '', durationMinutes: 30, meetingLink: '' });
     setSearchTerm('');
     setResumeSearchTerm('');
@@ -629,13 +634,51 @@ function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!isDailyReminderOpen) return undefined;
+    if (!isDailyReminderOpen && !upcomingInterviewAlert) return undefined;
     const closeOnEscape = (event) => {
-      if (event.key === 'Escape') setIsDailyReminderOpen(false);
+      if (event.key === 'Escape') {
+        if (upcomingInterviewAlert) setUpcomingInterviewAlert(null);
+        else setIsDailyReminderOpen(false);
+      }
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [isDailyReminderOpen]);
+  }, [isDailyReminderOpen, upcomingInterviewAlert]);
+
+  useEffect(() => {
+    if (!user || upcomingInterviewAlert) return undefined;
+
+    const checkUpcomingInterviews = () => {
+      const now = new Date();
+      const todayKey = getLocalDateKey(now);
+      const reminderWindowMs = 5 * 60 * 1000;
+      const nextInterview = interviewList
+        .filter((interview) => {
+          const status = (interview.Status || '').trim().toLowerCase();
+          const startTime = new Date(interview.SlotDate);
+          const timeUntilInterview = startTime.getTime() - now.getTime();
+          return ['confirmed', 'scheduled'].includes(status)
+            && getLocalDateKey(startTime) === todayKey
+            && timeUntilInterview > 0
+            && timeUntilInterview <= reminderWindowMs
+            && !firedInterviewReminderIdsRef.current.has(interview.Id);
+        })
+        .sort((first, second) => new Date(first.SlotDate) - new Date(second.SlotDate))[0];
+
+      if (nextInterview) {
+        const timeUntilInterview = new Date(nextInterview.SlotDate).getTime() - now.getTime();
+        firedInterviewReminderIdsRef.current.add(nextInterview.Id);
+        setUpcomingInterviewAlert({
+          ...nextInterview,
+          reminderMinutes: Math.max(1, Math.ceil(timeUntilInterview / 60000))
+        });
+      }
+    };
+
+    checkUpcomingInterviews();
+    const reminderInterval = window.setInterval(checkUpcomingInterviews, 15000);
+    return () => window.clearInterval(reminderInterval);
+  }, [user, interviewList, upcomingInterviewAlert]);
 
   const handleChange = (event) => {
     setForm({
@@ -868,6 +911,70 @@ function App() {
       });
     } finally {
       setIsSchedulingInterview(false);
+    }
+  };
+
+  const startEditingScheduledInterview = (interview) => {
+    const slotDate = new Date(interview.SlotDate);
+    setScheduledInterviewEdits((current) => ({
+      ...current,
+      [interview.Id]: {
+        date: formatDateForInput(slotDate),
+        time: `${String(slotDate.getHours()).padStart(2, '0')}:${String(slotDate.getMinutes()).padStart(2, '0')}`
+      }
+    }));
+    setEditingScheduledInterviewId(interview.Id);
+    setScheduledInterviewSaveStatus({ type: 'info', message: '' });
+  };
+
+  const cancelEditingScheduledInterview = (interview) => {
+    setScheduledInterviewEdits((current) => {
+      const next = { ...current };
+      delete next[interview.Id];
+      return next;
+    });
+    setEditingScheduledInterviewId(null);
+    setScheduledInterviewSaveStatus({ type: 'info', message: '' });
+  };
+
+  const handleScheduledInterviewEditChange = (interviewId, field, value) => {
+    setScheduledInterviewEdits((current) => ({
+      ...current,
+      [interviewId]: {
+        ...current[interviewId],
+        [field]: value
+      }
+    }));
+  };
+
+  const handleSaveScheduledInterview = async (interviewId) => {
+    const changes = scheduledInterviewEdits[interviewId];
+    if (!changes?.date || !changes?.time) {
+      setScheduledInterviewSaveStatus({ type: 'error', message: 'Select a date and time before saving.' });
+      return;
+    }
+
+    setSavingScheduledInterviewId(interviewId);
+    setScheduledInterviewSaveStatus({ type: 'info', message: '' });
+    try {
+      const response = await axios.put(`${API_URL}/interviews/${interviewId}/schedule`, changes);
+      setInterviewList((current) => current.map((interview) => (
+        interview.Id === interviewId
+          ? { ...interview, ...response.data.interview }
+          : interview
+      )));
+      setEditingScheduledInterviewId(null);
+      setScheduledInterviewSaveStatus({
+        type: response.data.mailSent ? 'success' : 'warning',
+        message: response.data.message
+      });
+    } catch (error) {
+      setScheduledInterviewSaveStatus({
+        type: 'error',
+        message: error.response?.data?.message || 'Interview date and time could not be updated.'
+      });
+    } finally {
+      setSavingScheduledInterviewId(null);
     }
   };
 
@@ -1848,7 +1955,7 @@ function App() {
               </select>
             </label>
             <div className="interview-fields-row">
-              <div className="interview-date-field">
+              <div className="interview-form-field">
                 <label htmlFor="interview-date">Date</label>
                 <InterviewDatePicker
                   value={scheduleForm.date}
@@ -1868,13 +1975,13 @@ function App() {
                   ))}
                 </div>
               </div>
-              <label>
-                Time
+              <div className="interview-form-field">
+                <label htmlFor="interview-time">Time</label>
                 <InterviewTimePicker
                   value={scheduleForm.time}
                   onChange={(time) => setScheduleForm((current) => ({ ...current, time }))}
                 />
-              </label>
+              </div>
             </div>
             <div className="interview-fields-row">
               <label>
@@ -1905,6 +2012,11 @@ function App() {
               <h2>Scheduled Interviews</h2>
             </div>
           </div>
+          {scheduledInterviewSaveStatus.message && (
+            <p className={`status-message ${scheduledInterviewSaveStatus.type}`} role="status">
+              {scheduledInterviewSaveStatus.message}
+            </p>
+          )}
           <div className="table-scroll">
             <table>
               <thead>
@@ -1915,24 +2027,75 @@ function App() {
                   <th>Duration</th>
                   <th>Status</th>
                   <th>Meeting</th>
+                  {canEditPastInterviews && <th>Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {isLoadingInterviews && (
-                  <tr><td colSpan="6" className="empty-state">Loading scheduled interviews...</td></tr>
+                  <tr><td colSpan={canEditPastInterviews ? '7' : '6'} className="empty-state">Loading scheduled interviews...</td></tr>
                 )}
                 {!isLoadingInterviews && scheduledInterviewList.map((interview) => (
                   <tr key={interview.Id}>
                     <td>{interview.FirstName} {interview.LastName}<small className="table-subtext">{interview.CandidateEmail || 'No email'}</small></td>
                     <td>{interview.InterviewerName}<small className="table-subtext">{interview.InterviewerEmail}</small></td>
-                    <td>{new Date(interview.SlotDate).toLocaleString()}</td>
+                    <td>
+                      {editingScheduledInterviewId === interview.Id ? (
+                        <div className="scheduled-interview-edit-fields">
+                          <InterviewDatePicker
+                            id={`scheduled-date-${interview.Id}`}
+                            value={scheduledInterviewEdits[interview.Id]?.date || ''}
+                            minDate={formatDateForInput(new Date())}
+                            onChange={(date) => handleScheduledInterviewEditChange(interview.Id, 'date', date)}
+                          />
+                          <InterviewTimePicker
+                            id={`scheduled-time-${interview.Id}`}
+                            value={scheduledInterviewEdits[interview.Id]?.time || ''}
+                            onChange={(time) => handleScheduledInterviewEditChange(interview.Id, 'time', time)}
+                          />
+                        </div>
+                      ) : new Date(interview.SlotDate).toLocaleString()}
+                    </td>
                     <td>{interview.DurationMinutes} min</td>
                     <td><span className="interview-status">{interview.Status}</span></td>
                     <td>{interview.MeetingLink ? <a className="resume-open-button" href={interview.MeetingLink} target="_blank" rel="noopener noreferrer">Join meeting</a> : 'Not provided'}</td>
+                    {canEditPastInterviews && (
+                      <td>
+                        <div className="past-interview-actions">
+                          {editingScheduledInterviewId === interview.Id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="past-interview-save"
+                                disabled={savingScheduledInterviewId === interview.Id}
+                                onClick={() => handleSaveScheduledInterview(interview.Id)}
+                              >
+                                {savingScheduledInterviewId === interview.Id ? 'Saving...' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                className="past-interview-cancel"
+                                disabled={savingScheduledInterviewId === interview.Id}
+                                onClick={() => cancelEditingScheduledInterview(interview)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="past-interview-edit"
+                              onClick={() => startEditingScheduledInterview(interview)}
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
                 {!isLoadingInterviews && !scheduledInterviewList.length && (
-                  <tr><td colSpan="6" className="empty-state">No upcoming or today interviews are scheduled.</td></tr>
+                  <tr><td colSpan={canEditPastInterviews ? '7' : '6'} className="empty-state">No upcoming or today interviews are scheduled.</td></tr>
                 )}
               </tbody>
             </table>
@@ -2204,7 +2367,7 @@ function App() {
       )}
       </div>
       </div>
-      {isDailyReminderOpen && (
+      {(isDailyReminderOpen || upcomingInterviewAlert) && (
         <div className="daily-reminder-overlay">
           <section
             className="daily-reminder"
@@ -2217,8 +2380,11 @@ function App() {
               <button
                 type="button"
                 className="daily-reminder-close"
-                aria-label="Close today's interview reminder"
-                onClick={() => setIsDailyReminderOpen(false)}
+                aria-label={upcomingInterviewAlert ? 'Close upcoming interview reminder' : "Close today's interview reminder"}
+                onClick={() => {
+                  if (upcomingInterviewAlert) setUpcomingInterviewAlert(null);
+                  else setIsDailyReminderOpen(false);
+                }}
               >
                 ×
               </button>
@@ -2230,11 +2396,17 @@ function App() {
                     day: 'numeric'
                   })}
                 </p>
-                <h2 id="daily-reminder-title">{getTimeBasedGreeting()}, {user.name.split(' ')[0]} 👋</h2>
+                <h2 id="daily-reminder-title">
+                  {upcomingInterviewAlert
+                    ? `Interview starting soon, ${user.name.split(' ')[0]}`
+                    : `${getTimeBasedGreeting()}, ${user.name.split(' ')[0]} 👋`}
+                </h2>
                 <p id="daily-reminder-description">
-                  {todayInterviews.length
-                    ? `You have ${todayInterviews.length} interview${todayInterviews.length === 1 ? '' : 's'} scheduled for today.`
-                    : 'There are no interviews scheduled for today.'}
+                  {upcomingInterviewAlert
+                    ? `${upcomingInterviewAlert.FirstName} ${upcomingInterviewAlert.LastName}'s interview starts in about ${upcomingInterviewAlert.reminderMinutes} minute${upcomingInterviewAlert.reminderMinutes === 1 ? '' : 's'}.`
+                    : todayInterviews.length
+                      ? `You have ${todayInterviews.length} interview${todayInterviews.length === 1 ? '' : 's'} scheduled for today.`
+                      : 'There are no interviews scheduled for today.'}
                 </p>
               </div>
               <div className="daily-reminder-illustration" aria-hidden="true">✓</div>
@@ -2242,11 +2414,15 @@ function App() {
 
             <div className="daily-reminder-content">
               <div className="daily-reminder-list-heading">
-                <h3>Today's interview schedule</h3>
-                <span>{todayInterviews.length} {todayInterviews.length === 1 ? 'interview' : 'interviews'}</span>
+                <h3>{upcomingInterviewAlert ? 'Upcoming interview' : "Today's interview schedule"}</h3>
+                <span>
+                  {upcomingInterviewAlert
+                    ? new Date(upcomingInterviewAlert.SlotDate).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+                    : `${todayInterviews.length} ${todayInterviews.length === 1 ? 'interview' : 'interviews'}`}
+                </span>
               </div>
               <ul className="daily-reminder-list">
-                {todayInterviews.map((interview) => (
+                {(upcomingInterviewAlert ? [upcomingInterviewAlert] : todayInterviews).map((interview) => (
                   <li className="daily-reminder-item" key={interview.Id}>
                     <div className="daily-reminder-time">
                       {new Date(interview.SlotDate).toLocaleTimeString(undefined, {
@@ -2270,7 +2446,7 @@ function App() {
                     )}
                   </li>
                 ))}
-                {!todayInterviews.length && (
+                {!upcomingInterviewAlert && !todayInterviews.length && (
                   <li className="daily-reminder-empty">No interviews are scheduled for today.</li>
                 )}
               </ul>
@@ -2278,14 +2454,18 @@ function App() {
                 <button
                   type="button"
                   className="daily-reminder-dismiss"
-                  onClick={() => setIsDailyReminderOpen(false)}
+                  onClick={() => {
+                    if (upcomingInterviewAlert) setUpcomingInterviewAlert(null);
+                    else setIsDailyReminderOpen(false);
+                  }}
                 >
-                  Got it
+                  {upcomingInterviewAlert ? 'Dismiss reminder' : 'Got it'}
                 </button>
                 <button
                   type="button"
                   className="daily-reminder-view"
                   onClick={() => {
+                    setUpcomingInterviewAlert(null);
                     setIsDailyReminderOpen(false);
                     switchTab('interviews');
                   }}

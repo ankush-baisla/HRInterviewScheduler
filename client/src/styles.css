@@ -1639,6 +1639,13 @@ button[type='submit'],
   gap: 7px;
 }
 
+.scheduled-interview-edit-fields {
+  display: grid;
+  gap: 6px;
+  min-width: 190px;
+  width: min(250px, 100%);
+}
+
 .past-interview-edit:hover {
   background: rgba(37, 99, 235, 0.3);
 }
@@ -1702,16 +1709,29 @@ button[type='submit'],
   grid-template-columns: 1fr 1fr;
 }
 
-.interview-date-field {
+.interview-form-field {
   display: grid;
-  gap: 6px;
+  grid-template-rows: 20px 52px auto;
+  row-gap: 6px;
   min-width: 0;
 }
 
-.interview-date-field > label {
+.interview-form-field > label {
   color: #cbd5e1;
   font-size: 13px;
   font-weight: 600;
+  line-height: 20px;
+  margin: 0;
+}
+
+.interview-form-field > .custom-date-picker,
+.interview-form-field > .time-picker-trigger {
+  align-self: start;
+  grid-row: 2;
+}
+
+.interview-form-field > .quick-date-options {
+  grid-row: 3;
 }
 
 .custom-date-picker {
@@ -1727,7 +1747,8 @@ button[type='submit'],
   color: #e5eefb;
   display: flex;
   gap: 10px;
-  min-height: 43px;
+  height: 52px;
+  min-height: 52px;
   padding: 8px 12px;
   text-align: left;
   width: 100%;
@@ -1881,20 +1902,31 @@ button[type='submit'],
   color: #e5eefb;
   display: flex;
   gap: 10px;
-  min-height: 43px;
+  height: 52px;
+  min-height: 52px;
+  min-width: 0;
+  overflow: hidden;
   padding: 8px 12px;
   text-align: left;
   width: 100%;
 }
 
-.time-picker-trigger:hover {
+.time-picker-trigger:hover,
+.time-picker-trigger:focus-visible {
   border-color: #60a5fa;
   transform: none;
+}
+
+.time-picker-trigger > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .time-picker-icon {
   color: #94a3b8;
   font-size: 19px;
+  flex: 0 0 auto;
 }
 
 .time-picker-overlay {
@@ -1914,115 +1946,134 @@ button[type='submit'],
   border-radius: 18px;
   box-shadow: 0 24px 70px rgba(2, 6, 23, 0.32);
   color: #111827;
-  max-width: 430px;
-  padding: 28px 24px 22px;
+  max-width: 360px;
+  padding: 22px 20px 16px;
   width: 100%;
 }
 
 .time-picker-dialog h3 {
-  font-size: 23px;
-  font-weight: 600;
-  margin: 0 0 20px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin: 0 0 18px;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.time-entry {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr) auto;
+}
+
+.time-entry-part {
+  color: #64748b;
+  display: grid;
+  font-size: 11px;
+  gap: 5px;
+  min-width: 0;
   text-align: center;
 }
 
-.time-wheel-area {
-  align-items: stretch;
-  display: grid;
-  gap: 4px;
-  grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr) minmax(0, 1.15fr);
-  height: 260px;
-  position: relative;
-}
-
-.time-wheel {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  outline: none;
-  overflow: hidden;
-  z-index: 1;
-}
-
-.time-wheel-option {
-  background: transparent;
-  border: 0;
-  color: #64748b;
-  flex: 0 0 52px;
-  font-size: 24px;
-  font-weight: 400;
-  opacity: 0.48;
-  padding: 0 3px;
-  transition: color 120ms ease, opacity 120ms ease;
-}
-
-.time-wheel-option:hover {
-  background: transparent;
+.time-entry-part input {
+  background: #f1f5f9;
+  border: 2px solid transparent;
+  border-radius: 7px;
   color: #111827;
-  opacity: 0.85;
+  font-size: clamp(24px, 8vw, 34px);
+  font-weight: 500;
+  height: 62px;
+  min-width: 0;
+  padding: 0 4px;
+  text-align: center;
+  width: 100%;
+}
+
+.time-entry-part input:focus {
+  background: #fff;
+  border-color: #7c3aed;
+  outline: none;
+}
+
+.time-entry-colon {
+  align-self: start;
+  color: #111827;
+  font-size: 28px;
+  line-height: 62px;
+  margin-top: 16px;
+  text-align: center;
+}
+
+.time-period-toggle {
+  align-self: start;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  display: grid;
+  margin-top: 16px;
+  overflow: hidden;
+}
+
+.time-period-toggle button {
+  background: #fff;
+  border: 0;
+  border-radius: 0;
+  color: #475569;
+  font-size: 12px;
+  height: 30px;
+  min-width: 48px;
+  padding: 0 8px;
+}
+
+.time-period-toggle button:hover {
+  background: #f3e8ff;
+  color: #6d28d9;
   transform: none;
 }
 
-.time-wheel-option.faded {
-  opacity: 0.18;
-}
-
-.time-wheel-option.selected {
-  color: #111827;
-  font-size: 28px;
-  opacity: 1;
-}
-
-.time-wheel-option.selected:hover {
-  background: transparent;
-}
-
-.time-wheel-selection {
-  border: 1px solid #e5e7eb;
-  border-radius: 13px;
-  height: 52px;
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  right: 0;
-  top: 104px;
-}
-
-.time-wheel-colon {
-  align-self: center;
-  color: #9ca3af;
-  font-size: 24px;
-  line-height: 1;
-  text-align: center;
-  z-index: 1;
+.time-period-toggle button.selected {
+  background: #f3e8ff;
+  color: #6d28d9;
+  font-weight: 700;
 }
 
 .time-picker-actions {
   align-items: center;
   display: flex;
-  gap: 12px;
+  gap: 8px;
   justify-content: flex-end;
-  margin-top: 20px;
+  margin-top: 18px;
 }
 
 .time-picker-actions button {
   background: #fff;
-  border: 1px solid #d1d5db;
-  border-radius: 10px;
-  color: #111827;
-  font-size: 16px;
-  font-weight: 500;
-  min-height: 48px;
-  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  color: #6d28d9;
+  font-size: 13px;
+  font-weight: 700;
+  min-height: 40px;
+  padding: 0 12px;
 }
 
 .time-picker-actions .time-picker-cancel {
-  border-color: transparent;
+  margin-left: auto;
 }
 
 .time-picker-actions button:hover {
-  background: #f3f4f6;
+  background: #f3e8ff;
   transform: none;
+}
+
+.time-picker-actions button:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.time-picker-clock {
+  color: #64748b;
+  font-size: 20px;
+  margin-right: auto;
 }
 
 .quick-date-options {
