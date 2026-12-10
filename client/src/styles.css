@@ -14,6 +14,8 @@ body {
   margin: 0;
   background: linear-gradient(180deg, #0b1220 0%, #111827 100%);
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
 }
 
 body::before {
@@ -37,14 +39,16 @@ select {
 
 body:has(.login-shell),
 body:has(.login-shell) #root {
-  height: 100dvh;
-  overflow: hidden;
+  height: auto;
+  min-height: 100dvh;
+  overflow-x: hidden;
 }
 
 .app-shell {
   margin: 0;
   max-width: none;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: clamp(20px, 2.4vw, 36px) clamp(20px, 2.5vw, 44px) 48px;
   width: 100%;
 }
@@ -107,38 +111,33 @@ h1 {
 
 @media (min-width: 981px) and (min-height: 660px) {
   .overview-shell {
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
+    display: block;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
     padding: 14px 24px;
   }
 
   .overview-shell .topbar {
-    flex: 0 0 auto;
     margin-bottom: 14px;
   }
 
   .overview-shell .dashboard-layout {
-    flex: 1;
-    grid-template-rows: minmax(0, 1fr);
-    min-height: 0;
+    min-height: auto;
   }
 
   .overview-shell .dashboard-main {
-    height: 100%;
-    min-height: 0;
+    height: auto;
+    min-height: auto;
   }
 
   .overview-shell .analytics-dashboard {
-    display: grid;
+    display: block;
     gap: 12px;
-    grid-template-rows: auto minmax(0, 0.95fr) minmax(0, 1.05fr);
-    height: 100%;
-    margin-bottom: 0;
-    min-height: 0;
+    height: auto;
+    margin-bottom: 24px;
+    min-height: auto;
     padding: 14px;
   }
 
@@ -149,32 +148,29 @@ h1 {
   .overview-shell .analytics-top-grid,
   .overview-shell .analytics-bottom-grid {
     gap: 12px;
-    min-height: 0;
+    min-height: auto;
   }
 
   .overview-shell .analytics-top-grid {
-    margin-bottom: 0;
+    margin-bottom: 12px;
   }
 
   .overview-shell .analytics-card {
-    min-height: 0;
     padding: 13px;
   }
 
   .overview-shell .analytics-line-card,
   .overview-shell .analytics-status-bars-card {
-    height: 100%;
-    overflow: hidden;
+    height: auto;
+    overflow: visible;
   }
 
   .overview-shell .analytics-line-chart {
-    height: calc(100% - 42px);
-    min-height: 0;
+    height: 190px;
   }
 
   .overview-shell .analytics-status-bars {
-    height: calc(100% - 34px);
-    min-height: 0;
+    height: 172px;
   }
 
   .overview-shell .analytics-experience-card > .analytics-card-note {
@@ -183,7 +179,7 @@ h1 {
   }
 
   .overview-shell .analytics-experience-card .analytics-status-bars {
-    height: calc(100% - 49px);
+    height: 172px;
   }
 }
 
@@ -258,9 +254,10 @@ h1 {
 .login-shell {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(360px, 0.9fr);
-  height: 100dvh;
-  min-height: 620px;
-  overflow: hidden;
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: visible;
   position: relative;
 }
 
@@ -1587,6 +1584,12 @@ button[type='submit'],
   grid-template-columns: minmax(300px, 0.75fr) minmax(520px, 1.25fr);
 }
 
+@media (max-width: 1100px) {
+  .interviews-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .past-interviews-card {
   grid-column: 1 / -1;
 }
@@ -2324,7 +2327,7 @@ th {
   }
 
   .login-visual h1 {
-    font-size: 3.4rem;
+    font-size: clamp(2.2rem, 11vw, 3.4rem);
   }
 
   .login-image-frame {
@@ -2348,6 +2351,15 @@ th {
 
   .login-panel {
     padding: 56px 24px 48px;
+  }
+
+  .login-panel-header h2 {
+    font-size: clamp(2rem, 9vw, 2.625rem);
+  }
+
+  .candidate-fields-row,
+  .interview-fields-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .login-panel-top {
