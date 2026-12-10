@@ -157,11 +157,14 @@ async function updateCandidateStatusById(candidateId, status) {
 
 async function updatePastInterviewStatuses() {
   await sql.query(`
+    DECLARE @automaticPastRemark NVARCHAR(500) =
+      N'Automatically marked completed because the scheduled interview date has passed.';
+
     UPDATE ir
     SET Status = 'Completed',
         Remarks = COALESCE(
           NULLIF(LTRIM(RTRIM(ir.Remarks)), ''),
-          'Automatically marked completed because the scheduled interview date has passed.'
+          @automaticPastRemark
         )
     FROM InterviewRequests ir
     INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
@@ -175,6 +178,28 @@ async function updatePastInterviewStatuses() {
     WHERE s.SlotDate < CONVERT(date, GETDATE())
       AND ir.Status = 'Completed'
       AND NULLIF(LTRIM(RTRIM(ir.Remarks)), '') IS NULL;
+
+    UPDATE ir
+    SET Status = 'Confirmed',
+        Remarks = NULL
+    FROM InterviewRequests ir
+    INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+    WHERE s.SlotDate >= CONVERT(date, GETDATE())
+      AND ir.Status = 'Completed'
+      AND LTRIM(RTRIM(ir.Remarks)) = @automaticPastRemark;
+
+    UPDATE c
+    SET Status = 'Interview scheduled'
+    FROM Candidates c
+    WHERE c.Status = 'Interview completed'
+      AND EXISTS (
+        SELECT 1
+        FROM InterviewRequests ir
+        INNER JOIN InterviewSlots s ON s.Id = ir.SlotId
+        WHERE ir.CandidateId = c.Id
+          AND ir.Status IN ('Confirmed', 'Scheduled')
+          AND s.SlotDate >= CONVERT(date, GETDATE())
+      );
 
     UPDATE c
     SET Status = 'Interview completed'
@@ -1159,6 +1184,149 @@ app.get('/api/interviews', async (req, res) => {
       ORDER BY s.SlotDate DESC
     `);
     res.json(result.recordset);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/interviews/:id/schedule', async (req, res) => {
+  const interviewId = Number(req.params.id);
+  const { date, time } = req.body;
+
+  if (!Number.isInteger(interviewId) || interviewId <= 0) {
+    return res.status(400).json({ message: 'A valid interview id is required.' });
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time || '')) {
+    return res.status(400).json({ message: 'Select a valid interview date and time.' });
+  }
+
+  const slotDate = new Date(`${date}T${time}:00`);
+  const [year, month, day] = date.split('-').map(Number);
+  if (
+    Number.isNaN(slotDate.getTime())
+    || slotDate.getFullYear() !== year
+    || slotDate.getMonth() !== month - 1
+    || slotDate.getDate() !== day
+  ) {
+    return res.status(400).json({ message: 'Select a valid interview date and time.' });
+  }
+  if (slotDate <= new Date()) {
+    return res.status(400).json({ message: 'Interview date and time must be in the future.' });
+  }
+
+  try {
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected' });
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, interviewId);
+    request.input('slotDate', sql.DateTime, slotDate);
+    const result = await request.query(`
+      SET XACT_ABORT ON;
+      BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DECLARE @RescheduledInterview TABLE (
+          Id INT,
+          CandidateId INT,
+          InterviewerId INT,
+          SlotId INT
+        );
+
+        INSERT INTO @RescheduledInterview (Id, CandidateId, InterviewerId, SlotId)
+        SELECT ir.Id, ir.CandidateId, ir.InterviewerId, ir.SlotId
+        FROM InterviewRequests ir WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN InterviewSlots s WITH (UPDLOCK, HOLDLOCK) ON s.Id = ir.SlotId
+        WHERE ir.Id = @id
+          AND ir.Status IN ('Confirmed', 'Scheduled')
+          AND s.SlotDate >= CONVERT(date, GETDATE());
+
+        IF NOT EXISTS (SELECT 1 FROM @RescheduledInterview)
+        BEGIN
+          ROLLBACK TRANSACTION;
+          SELECT CAST(0 AS bit) AS Updated;
+        END
+        ELSE
+        BEGIN
+          UPDATE s
+          SET SlotDate = @slotDate
+          FROM InterviewSlots s
+          INNER JOIN @RescheduledInterview scheduled ON scheduled.SlotId = s.Id;
+
+          UPDATE c
+          SET Status = 'Interview scheduled'
+          FROM Candidates c
+          INNER JOIN @RescheduledInterview scheduled ON scheduled.CandidateId = c.Id;
+
+          SELECT CAST(1 AS bit) AS Updated,
+                 ir.Id, ir.CandidateId, ir.Status, ir.Remarks,
+                 c.FirstName, c.LastName, c.Email AS CandidateEmail,
+                 i.Name AS InterviewerName, i.Email AS InterviewerEmail,
+                 s.SlotDate, s.DurationMinutes, s.MeetingLink
+          FROM @RescheduledInterview scheduled
+          INNER JOIN InterviewRequests ir ON ir.Id = scheduled.Id
+          INNER JOIN Candidates c ON c.Id = scheduled.CandidateId
+          INNER JOIN Interviewers i ON i.Id = scheduled.InterviewerId
+          INNER JOIN InterviewSlots s ON s.Id = scheduled.SlotId;
+
+          COMMIT TRANSACTION;
+        END
+      END TRY
+      BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+        THROW;
+      END CATCH
+    `);
+
+    const { Updated, ...interview } = result.recordset[0] || {};
+    if (!Updated) {
+      return res.status(404).json({ message: 'Scheduled interview not found or is no longer active.' });
+    }
+
+    let mailSent = false;
+    let message = '';
+    if (!mailer) {
+      message = 'Interview time updated, but email was not sent because SMTP is not configured.';
+    } else if (!interview.CandidateEmail || !interview.InterviewerEmail) {
+      message = 'Interview time updated, but an email address is missing for the candidate or interviewer.';
+    } else {
+      const formattedDate = new Date(interview.SlotDate).toLocaleString(undefined, {
+        dateStyle: 'full',
+        timeStyle: 'short'
+      });
+      const meeting = interview.MeetingLink
+        ? `<p><strong>Meeting link:</strong> <a href="${interview.MeetingLink}">${interview.MeetingLink}</a></p>`
+        : '';
+      try {
+        await mailer.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+          to: [interview.CandidateEmail, interview.InterviewerEmail].join(','),
+          subject: `Interview rescheduled: ${interview.FirstName} ${interview.LastName}`,
+          html: `
+            <p>Hello,</p>
+            <p>The interview schedule has been updated.</p>
+            <p><strong>Candidate:</strong> ${interview.FirstName} ${interview.LastName}<br>
+            <strong>Interviewer:</strong> ${interview.InterviewerName}<br>
+            <strong>New date and time:</strong> ${formattedDate}<br>
+            <strong>Duration:</strong> ${interview.DurationMinutes} minutes</p>
+            ${meeting}
+            <p>Regards,<br>${companyName}</p>
+          `
+        });
+        mailSent = true;
+      } catch (mailError) {
+        console.error('Interview time updated, but notification email delivery failed.', {
+          code: mailError.code,
+          responseCode: mailError.responseCode
+        });
+        message = 'Interview time updated, but email could not be sent. Check SMTP credentials.';
+      }
+    }
+
+    res.json({
+      interview,
+      mailSent,
+      message: mailSent ? 'Interview time updated and notifications sent.' : message
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
