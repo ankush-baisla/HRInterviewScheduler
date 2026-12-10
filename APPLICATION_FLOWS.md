@@ -90,6 +90,13 @@ The Resumes section searches candidate and resume details. Select **Open resume*
 
 Past dates and times are rejected when creating an interview. Quick date choices include Today, Tomorrow, and Next week.
 
+### Reschedule an interview
+
+1. In the Scheduled Interviews table, an HR/Admin user selects **Edit** for an active scheduled interview.
+2. Choose a new date and time, then select **Save** or **Cancel**.
+3. The server updates the existing interview slot, keeps its confirmation status, and rejects dates/times in the past.
+4. If SMTP and both email addresses are available, the candidate and interviewer receive the updated schedule. If email delivery is unavailable, the schedule is still updated and the UI shows a warning.
+
 ### Daily login reminder
 
 After interview data loads on login, a reminder popup opens. It lists interviews whose date matches the user's local current date, including candidate, interviewer, time, duration, and any meeting URL. If there are none, it displays an empty-state message. HR can dismiss it or open the interview schedule.
@@ -144,6 +151,7 @@ The React/Vite client calls the Express API at `http://localhost:5000/api`. SQL 
 | `GET /api/interviewers` | Load interviewer choices |
 | `GET /api/interviews` | Load interviews and apply due past-interview updates |
 | `POST /api/interviews/schedule` | Create a schedule and send configured email notifications |
+| `PUT /api/interviews/:id/schedule` | Reschedule an active interview and send configured update emails |
 | `PUT /api/interviews/:id` | Update a past interview's status/remarks and its candidate status |
 | `POST /api/voice/log` | Save a browser voice transcript |
 | `POST /api/voice/call` | Start an optional Twilio phone call |
